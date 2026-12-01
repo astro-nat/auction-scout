@@ -51,14 +51,46 @@ _SILVER = [
 _GRAMS_RES = [
     # "4.42 grams", "15.7g"
     re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:g|gr|grams?|gms?)\b", re.IGNORECASE),
-    # "total grams are 4.42", "total grams with stone are 5.89", "Grams: 2.7"
+    # "total grams are 4.42", "total grams including 925 are 30.90",
+    # "Grams: 2.7" - the number the sentence says the grams ARE.
+    re.compile(r"\bgrams?\b[^.\d]{0,40}?(?:\d+\s+)?(?:are|is|=|:|of)\s*(\d+(?:\.\d+)?)",
+               re.IGNORECASE),
+    # "total grams with stone 5.89" - the first number after "grams".
     re.compile(r"\bgrams?\b[^\d]{0,25}?(\d+(?:\.\d+)?)", re.IGNORECASE),
 ]
+# Purity stamps, not weights: "total grams including 925 are 30.90" read as
+# 925 grams of sterling and a $479 max bid on a 31 g bracelet (2026-11-30).
+_HALLMARKS = {375, 417, 585, 750, 800, 900, 916, 925, 950, 958, 999}
 _DWT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*dwt\b", re.IGNORECASE)
 _STONE_RE = re.compile(
     r"\b(with\s+stones?|diamonds?|pearls?|jade|emeralds?|rub(?:y|ies)|sapphires?|opals?|"
     r"turquoise|garnets?|amethysts?|topaz|onyx|coral|cameo|tiger'?s?\s*eye|crystals?|"
-    r"stones?|gems?|lapis|agate|jasper|amber|malachite|moonstone)\b", re.IGNORECASE)
+    r"stones?|gems?|lapis|agate|jasper|amber|malachite|moonstone|quartz|tourmalines?|"
+    r"citrines?|peridots?|aquamarines?|tanzanites?|spinels?|morganites?|iolites?|"
+    r"carnelian|rhodonite|chrysoprase|labradorite|obsidian|shell|mother\s+of\s+pearl)\b",
+    re.IGNORECASE)
+# Only part of the piece is the metal: "closure and spacer beads are 14K".
+# The weight is then mostly something else - a 30 g smoky topaz necklace
+# with a 14K clasp read as 21 g of gold and a $581 max (2026-11-30).
+_ACCENT_RE = re.compile(
+    r"\b(?:clasp|closure|spacers?|spacer\s+beads?|findings|accents?|end\s+caps?|bail)\b"
+    r"[^.]{0,40}?\b(?:are|is)\s+(?:solid\s+)?(?:\d{1,2}\s*k|sterling|gold|silver)\b",
+    re.IGNORECASE)
+# Strung beads of stone: the share of metal is unknown and usually small.
+_BEADED_RE = re.compile(r"\bbead(?:ed|s)?\b", re.IGNORECASE)
+# A necklace named for a heavy stone is mostly that stone: a 37.8 g "14K
+# Artisan Quartz Necklace" read as all gold and a $1,049 max (2026-11-30).
+# Not bracelets: a Navajo lapis cuff is mostly silver, and a stone-bead
+# bracelet is caught as beaded. Diamonds and CZ are light, so not listed.
+_HEAVY_STONE_RE = re.compile(
+    r"\b(quartz|topaz|jasper|lapis|turquoise|amethysts?|jade|coral|pearls?|opals?|onyx|"
+    r"agate|malachite|amber|citrine|garnets?|tourmalines?|aquamarine|peridot|carnelian|"
+    r"rhodonite|labradorite|shell)\b", re.IGNORECASE)
+_STRAND_RE = re.compile(r"\b(necklace|strand|choker|lariat)\b", re.IGNORECASE)
+# A watch weighs its movement and crystal too; the case and band are the
+# metal. A 61 g 14K watch read as 61 g of gold (2026-11-30).
+WATCH_METAL_SHARE = 0.8
+_WATCH_RE = re.compile(r"\bwatch\b", re.IGNORECASE)
 
 
 def _grams(text: str) -> float | None:
@@ -68,12 +100,30 @@ def _grams(text: str) -> float | None:
     if m:
         return round(float(m.group(1)) * 1.5552, 2)
     for rx in _GRAMS_RES:
-        m = rx.search(text)
-        if m:
-            g = float(m.group(1))
+        for m in rx.finditer(text):
+            raw = m.group(1)
+            g = float(raw)
+            if "." not in raw and int(g) in _HALLMARKS:
+                continue                # a purity stamp, not a weight
             if 0 < g < 5000:
                 return g
     return None
+
+
+def _metal_share(title: str, text: str) -> float | None:
+    """How much of the stated weight is the metal, or None when it can't be
+    told well enough to put a floor under the price."""
+    if _ACCENT_RE.search(text):
+        return None                     # only the clasp/spacers are the metal
+    stones = bool(_STONE_RE.search(text))
+    if stones and _BEADED_RE.search(title):
+        return None                     # strung stone beads: mostly stone
+    if _HEAVY_STONE_RE.search(title) and _STRAND_RE.search(title):
+        return None                     # a stone necklace with metal parts
+    share = STONE_METAL_SHARE if stones else 1.0
+    if _WATCH_RE.search(title):
+        share = min(share, WATCH_METAL_SHARE)
+    return share
 
 
 def assess(title: str | None, description: str | None) -> dict | None:
@@ -101,8 +151,9 @@ def assess(title: str | None, description: str | None) -> dict | None:
         return None
     grams = _grams(text)
     metal_grams = None
-    if grams:
-        metal_grams = round(grams * (STONE_METAL_SHARE if _STONE_RE.search(text) else 1.0), 2)
+    share = _metal_share(title, text)
+    if grams and share:
+        metal_grams = round(grams * share, 2)
     return {"metal": metal, "purity": purity, "label": label,
             "grams": grams, "metal_grams": metal_grams}
 
