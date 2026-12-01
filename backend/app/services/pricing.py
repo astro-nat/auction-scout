@@ -1279,6 +1279,63 @@ def _soldcomps_lookup(query: str, count: int = 120) -> list[tuple[float, str]]:
     logger.warning("SoldComps gave up on %r (last status %s)", query, last_status)
     return []
 
+# Words at the end of a title that describe the item rather than name it.
+_ITEM_SKIP = frozenset({
+    "sz", "size", "adj", "adjustable", "set", "pair", "lot", "duo", "vintage", "vtg",
+    "signed", "new", "used", "nib", "nwt", "box", "inch", "inches", "with", "and", "the",
+    "for", "only", "black", "white", "blue", "red", "green", "yellow", "pink", "purple",
+    "orange", "brown", "gray", "grey", "silver", "gold", "clear", "tan", "navy", "beige",
+    "multi", "multicolor", "small", "medium", "large", "xl", "xxl", "mens", "womens",
+    "kids", "pack", "pcs", "piece"})
+# The same item, as sellers word it.
+_ITEM_SYNONYMS = [{"brooch", "pin"}, {"necklace", "pendant", "chain", "choker", "lariat"},
+                  {"earrings", "earring", "studs", "hoops"}, {"cuff", "bracelet", "bangle"},
+                  {"buckle", "belt"}, {"ring", "band"}, {"fetish", "carving", "figurine"}]
+_WORD_RE = re.compile(r"[a-z][a-z'-]*")
+
+
+def item_words(title: str) -> list[str]:
+    """The last three words of a title that could name the item - skipping
+    sizes, colors and qualifiers. Three, not one: HiBid cuts titles at about
+    50 characters, so the last word is often a fragment ("Walk-Th")."""
+    out = []
+    for w in reversed(_WORD_RE.findall((title or "").lower())):
+        w = re.sub(r"[-']", "", w)
+        if len(w) >= 3 and w not in _ITEM_SKIP:
+            out.append(w)
+            if len(out) == 3:
+                break
+    return out
+
+
+def _names(word: str, words: set[str]) -> bool:
+    group = next((g for g in _ITEM_SYNONYMS if word in g), {word})
+    for n in group:
+        stem = n[:5] if len(n) > 5 else n.rstrip("s")
+        if any(w.startswith(stem) for w in words):
+            return True
+    return False
+
+
+def comps_name_item(title: str, comps: list[dict]) -> bool:
+    """Does at least one comp name the item? A shortened search keeps the
+    item noun, but the relevance check only counts shared words, so a set can
+    pass on words alone and be a different thing entirely: a "Soft Tissue
+    System Thoracic Pivot" priced off dental lasers, a Zuni bat carving off
+    MacBook Pros ("16-inch", "Max"), a brooch off cuffs, yard signs off
+    sapphires (2026-11-27; 24 of 1,449 priced lots). When not one comp names
+    it - or a synonym - the set is rejected and pricing tries its next
+    wording. One stray comp in a good set is left to the other filters."""
+    nouns = item_words(title)
+    if not nouns:
+        return True
+    for c in comps:
+        words = {re.sub(r"[-']", "", w) for w in _WORD_RE.findall((c.get("title") or "").lower())}
+        if any(_names(n, words) for n in nouns):
+            return True
+    return False
+
+
 def active_matches(title: str, query: str, listing_title: str) -> bool:
     """Is an active eBay listing the same item as the lot? The relevance
     checks the active-listing fallback prices with, shared with the
@@ -1339,6 +1396,8 @@ def lookup_comps(title: str) -> dict:
                  and _promo_match(title, c["title"])
                  and funko.comp_fits(title, c["title"])
                  and coins.comp_fits(title, c["title"])]
+        if comps and not comps_name_item(title, comps):
+            continue                    # another item that shares the words
         kept = _iqr_records(comps)
         if len(kept) >= _MIN_FULL_COMPS:
             # The wording that found them: the sell-through count searches
@@ -1363,6 +1422,8 @@ def lookup_comps(title: str) -> dict:
     for query in variants:
         comps = _active_lookup(query)
         comps = [c for c in comps if active_matches(title, query, c["title"])]
+        if comps and not comps_name_item(title, comps):
+            continue
         kept = _iqr_records(comps)
         if not kept:
             continue
