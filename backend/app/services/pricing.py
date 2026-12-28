@@ -548,6 +548,9 @@ def query_variants(title: str) -> list[str]:
             variants.append(v)
 
     add(words[:8])  # near-full title first — most specific match wins
+    # The short ones have no room for a decade: it took the slot of the word
+    # that names the piece ("1940s Lampwork Necklace", the bird gone).
+    words = [w for w in words if not _DECADE_RE.fullmatch(w)] or words
     for cap in _QUERY_WORD_CAPS:
         if len(words) > cap:
             head = [w for w in words[:cap - 1] if w != anchor[0]]
@@ -564,21 +567,32 @@ def _tokens(text: str) -> set[str]:
             if t not in _STOPWORDS}
 
 
+# A decade is an era, not an identity, and sellers write it on anything old.
+# "1940s Lampwork Glass Necklace" passed ten 1940s glass necklaces on the
+# decade's word and priced a lampwork BIRD necklace off rhinestones and fruit
+# beads (flagged "not from the same era", 2026-12-28). Only the written-out
+# decade: "1940 nickel" keeps its year.
+_DECADE_RE = re.compile(r"\b(?:1[789]|20)\d0['\u2019]?s\b", re.IGNORECASE)
+
+
 def _relevant(query: str, comp_title: str) -> bool:
     """Comp counts only if enough query tokens (prefix-)match its title.
     Consistently-priced-but-WRONG comps are invisible to variance checks —
     this filter is what catches them. Specific queries (4+ meaningful words,
     e.g. enriched vision titles) demand a 2/3 match; short ones settle for
-    half, or they'd never match anything."""
+    half, or they'd never match anything. A decade in the query still counts
+    toward how many words must match, but never as one that did."""
     if not comp_title:
         return True
-    q, c = _tokens(query), _tokens(comp_title)
+    asked, c = _tokens(query), _tokens(comp_title)
+    q = _tokens(_DECADE_RE.sub(" ", query))
     if not q:
         return True
     hits = sum(1 for qt in q
                if any(ct.startswith(qt) or qt.startswith(ct) for ct in c))
-    needed = math.ceil(len(q) * 2 / 3) if len(q) >= 4 else math.ceil(len(q) / 2)
-    return hits >= needed
+    n = len(asked)
+    needed = math.ceil(n * 2 / 3) if n >= 4 else math.ceil(n / 2)
+    return hits >= min(needed, len(q))
 
 
 # Model codes mix letters and digits (U818A, F181W, HS290, 505-626) and ARE
@@ -636,6 +650,55 @@ def _stone_match(query: str, comp_title: str) -> bool:
     if not want:
         return True
     return bool(want & _stones(comp_title))
+
+
+# What a piece depicts, or the rare way it was made, is what collectors pay
+# for: a bird necklace is not priced by a bead necklace. If the lot names any
+# of these, a comp must share at least one. Read off the lot's own title, not
+# the search, because the shortened searches are where "bird" gets dropped.
+# Left out on purpose: names that are mostly brands or other things (jaguar,
+# mustang, ram, bat, buck, crane) and flowers, which are on everything.
+_BIRDS = ("bird", "bluebird", "hummingbird", "swallow", "sparrow", "parrot", "cockatoo",
+          "peacock", "owl", "eagle", "swan", "flamingo", "rooster", "penguin", "toucan")
+_MOTIFS = {
+    **{b: (b,) for b in _BIRDS},
+    "bird": _BIRDS,
+    "butterfly": ("butterfly", "butterflies"), "dragonfly": ("dragonfly", "dragonflies"),
+    "bee": ("bee", "bumblebee"), "beetle": ("beetle", "scarab"), "scarab": ("scarab", "beetle"),
+    "spider": ("spider",), "ladybug": ("ladybug",),
+    "lizard": ("lizard", "gecko", "salamander"), "gecko": ("gecko", "lizard"),
+    "snake": ("snake", "serpent"), "serpent": ("serpent", "snake"),
+    "frog": ("frog", "toad"), "turtle": ("turtle", "tortoise"),
+    "fish": ("fish", "koi", "goldfish"), "seahorse": ("seahorse",), "dolphin": ("dolphin",),
+    "cat": ("cat", "kitten", "kitty"), "dog": ("dog", "puppy", "poodle", "scottie", "dachshund"),
+    "horse": ("horse", "pony", "equestrian"), "elephant": ("elephant",),
+    "panther": ("panther", "leopard"), "leopard": ("leopard", "panther"),
+    "lion": ("lion",), "monkey": ("monkey",), "bear": ("bear",), "rabbit": ("rabbit", "bunny"),
+    "dragon": ("dragon",), "angel": ("angel", "cherub"), "cherub": ("cherub", "angel"),
+    "mermaid": ("mermaid",), "buddha": ("buddha",), "skull": ("skull",),
+    "lampwork": ("lampwork", "lampworked"), "millefiori": ("millefiori",),
+    "cloisonne": ("cloisonne", "cloisonn\u00e9"), "micromosaic": ("micromosaic", "micro mosaic"),
+    "scrimshaw": ("scrimshaw",),
+}
+# "Cat 6 cable" and "cat's eye" are not cats.
+_NOT_A_MOTIF_RE = re.compile(r"\bcat\s*-?\s*\d\w*|\bcat'?s?[\s-]*eyes?\b", re.IGNORECASE)
+_MOTIF_RES = {m: re.compile(rf"\b(?:{'|'.join(same)})(?:s|es)?\b", re.IGNORECASE)
+              for m, same in _MOTIFS.items()}
+
+
+def _motifs(title: str) -> list[str]:
+    t = _NOT_A_MOTIF_RE.sub(" ", title or "")
+    return [m for m in _MOTIFS if re.search(rf"\b{m}(?:s|es)?\b", t, re.IGNORECASE)
+            or (m in ("butterfly", "dragonfly") and _MOTIF_RES[m].search(t))]
+
+
+def _motif_match(title: str, comp_title: str) -> bool:
+    """If the lot is a bird, or lampwork, the comp has to be one or the other."""
+    want = _motifs(title)
+    if not want:
+        return True
+    comp = _NOT_A_MOTIF_RE.sub(" ", comp_title or "")
+    return any(_MOTIF_RES[m].search(comp) for m in want)
 
 
 def _quantity_match(query: str, comp_title: str) -> bool:
@@ -1346,6 +1409,7 @@ def active_matches(title: str, query: str, listing_title: str) -> bool:
     return (_relevant(query, listing_title) and _quantity_match(title, listing_title)
             and _model_match(title, listing_title)
             and _stone_match(title, listing_title)
+            and _motif_match(title, listing_title)
             and _audience_match(title, listing_title)
             and _promo_match(title, listing_title)
             and funko.comp_fits(title, listing_title)
@@ -1395,6 +1459,7 @@ def lookup_comps(title: str) -> dict:
                  if _relevant(query, c["title"]) and _quantity_match(title, c["title"])
                  and _model_match(query, c["title"])
                  and _stone_match(query, c["title"])
+                 and _motif_match(title, c["title"])
                  and _audience_match(title, c["title"])
                  and _promo_match(title, c["title"])
                  and funko.comp_fits(title, c["title"])
