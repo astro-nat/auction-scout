@@ -1026,23 +1026,16 @@ _REPLIES_SHOWN = 20
 _no_key_noted = False
 
 
-def _item_fields(items: list) -> str | None:
-    """The field NAMES on a reply item, never the values.
-
-    Answers one question the code cannot: does SoldComps hand back an image
-    for each sold listing? The parser only ever asked for price, title, url
-    and date, so anything else it returns has been invisible. If there is an
-    image, comparing it against the lot's own photo would judge a comp the
-    way a title match cannot - and that is where prices actually go wrong:
-    62% of the lots flagged as wrongly comped drew more than 40 comps,
-    against 1% of the rest.
-
-    Names only, and only from the first item, so no listing data and no key
-    can reach the log. Temporary: delete once the answer is known.
-    """
-    if not items or not isinstance(items[0], dict):
+def _photo_note(items: list) -> str | None:
+    """"photos 118 of 120, offers 43": how many sold listings came back with a
+    photo, and how many sold on an accepted offer. Counts only, never the
+    links or titles, so no listing data reaches the log."""
+    rows = [i for i in (items or []) if isinstance(i, dict)]
+    if not rows:
         return None
-    return ("fields: " + ",".join(sorted(items[0].keys())))[:200]
+    seen = [listing_extras(i) for i in rows]
+    return (f"photos {sum(1 for x in seen if x['image'])} of {len(rows)}, "
+            f"offers {sum(1 for x in seen if x['offer'])}")
 
 
 def _note_response(query: str, status, *, total_items=None, items=None,
@@ -1139,6 +1132,23 @@ def shipping_of(item: dict) -> dict:
             "ship_cost": cost if kind == "paid" else None}
 
 
+def listing_extras(item: dict) -> dict:
+    """The sold listing's photo, and whether it went on an accepted offer.
+
+    image: a title match cannot tell a hologram eagle from a glass bird, and a
+    photo can; kept so comps can be compared with the lot's own photos. offer:
+    eBay shows the asking price on those, so the buyer may have paid less.
+    True | False | None (not known). Recorded only: neither changes a price
+    (the user's call, 2026-12-28)."""
+    url = item.get("fullResThumbnailUrl")
+    url = url.strip() if isinstance(url, str) else ""
+    offer = item.get("bestOfferAccepted")
+    if isinstance(offer, str):
+        offer = {"true": True, "false": False}.get(offer.strip().lower())
+    return {"image": url if url.startswith("https://") and len(url) <= 500 else None,
+            "offer": offer if isinstance(offer, bool) else None}
+
+
 def _cached_comp(c) -> dict:
     """One stored comp as the full record the lookup returns. Rows written
     before comps were records hold bare [price, title] pairs."""
@@ -1163,7 +1173,8 @@ def _db_cache_put(query: str, source: str, comps: list) -> None:
         payload = [{"price": float(c["price"]), "title": (c.get("title") or "")[:200],
                     "url": c.get("url"), "date": c.get("date"),
                     "kind": c.get("kind") or "sold",
-                    "ship": c.get("ship"), "ship_cost": c.get("ship_cost")}
+                    "ship": c.get("ship"), "ship_cost": c.get("ship_cost"),
+                    "image": c.get("image"), "offer": c.get("offer")}
                    for c in comps[:_CACHE_MAX_ITEMS]]
         row = (db.query(models.CompCache)
                  .filter(models.CompCache.query == query,
@@ -1381,10 +1392,10 @@ def _soldcomps_lookup(query: str, count: int = 120) -> list[tuple[float, str]]:
                             "date": item.get("endedAt") or item.get("soldDate")
                                     or item.get("dateSold") or item.get("date"),
                             "kind": "sold",
-                            **shipping_of(item)})
+                            **shipping_of(item), **listing_extras(item)})
         _note_response(query, 200, total_items=body.get("totalItems"),
                        items=len(items), parsed=len(out),
-                       note=_item_fields(items), duration_ms=took)
+                       note=_photo_note(items), duration_ms=took)
         # Cached even when empty: "nothing sold matching this" is an answer,
         # and re-asking it per variant is what built the burst.
         _cache_put(key, out)
@@ -1602,7 +1613,8 @@ def _finalize(title: str, comps: list[dict], source: str, result: dict,
                           "title": (c["title"] or "")[:120],
                           "url": c.get("url"), "date": c.get("date"),
                           "kind": c.get("kind", "sold"),
-                          "ship": c.get("ship"), "ship_cost": c.get("ship_cost")}
+                          "ship": c.get("ship"), "ship_cost": c.get("ship_cost"),
+                          "image": c.get("image"), "offer": c.get("offer")}
                          for c in sorted(comps, key=lambda c: -c["price"])
                          [:_COMPS_STORED]])
     return result

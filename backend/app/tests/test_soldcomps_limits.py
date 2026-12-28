@@ -275,36 +275,28 @@ def test_every_reply_is_recorded_for_the_status_bar(monkeypatch):
     assert RECORDED[-1]["status"] == 503
 
 
-def test_the_trace_names_the_fields_a_reply_carried(monkeypatch):
-    """Temporary, and the reason it exists: the parser only ever read price,
-    title, url and date, so whether SoldComps also returns an IMAGE has been
-    invisible. An image would let a comp be judged by what it shows rather
-    than what it is called - which is where prices go wrong, since 62% of
-    the lots flagged as wrongly comped drew more than 40 comps against 1%
-    of the rest.
-
-    Names only. A trace that carried listing text would be a new place for
-    data to leak, for no gain.
-    """
+def test_the_trace_counts_photos_and_offers_without_their_contents(monkeypatch):
+    """How often SoldComps fills in the photo decides whether comps can be
+    judged by it. Counts only: listing text in the trace would be a new place
+    for data to leak, for no gain."""
     item = {"soldPrice": "$25.00", "title": "A Real Thing",
-            "link": "https://example.com/i", "soldDate": "2026-09-01",
-            "imageUrl": "https://example.com/i.jpg"}
-    FakeClient, _ = _client([_Resp(200, [item], total=1)])
+            "fullResThumbnailUrl": "https://example.com/i.jpg", "bestOfferAccepted": True}
+    bare = {"soldPrice": "$20.00", "title": "Another"}
+    FakeClient, _ = _client([_Resp(200, [item, bare], total=2)])
     monkeypatch.setattr(pricing.httpx, "Client", FakeClient)
-    pricing._soldcomps_lookup("a real thing")
+    got = pricing._soldcomps_lookup("a real thing")
 
-    note = RECORDED[-1]["note"]
-    assert note == "fields: imageUrl,link,soldDate,soldPrice,title"
-    for value in ("A Real Thing", "25.00", "example.com"):
-        assert value not in note, f"a value reached the trace: {value}"
+    assert [(c["image"], c["offer"]) for c in got] == [
+        ("https://example.com/i.jpg", True), (None, None)]
+    assert RECORDED[-1]["note"] == "photos 1 of 2, offers 1"
 
 
 def test_a_reply_shaped_unexpectedly_records_nothing_rather_than_failing():
     """The item shape is not contractual - a lookup must not die describing
     itself."""
-    assert pricing._item_fields([]) is None
-    assert pricing._item_fields(["not a dict"]) is None
-    assert pricing._item_fields(None) is None
+    assert pricing._photo_note([]) is None
+    assert pricing._photo_note(["not a dict"]) is None
+    assert pricing._photo_note(None) is None
 
 
 def test_a_missing_key_is_recorded_once_not_per_variant(monkeypatch):

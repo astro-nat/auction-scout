@@ -23,7 +23,8 @@ def _comp(price, title):
     pairs for years after comps became records, which is how a cache that
     failed every real write still passed."""
     return {"price": price, "title": title, "url": f"https://ebay.example/{title}",
-            "date": "2026-11-01", "kind": "sold", "ship": None, "ship_cost": None}
+            "date": "2026-11-01", "kind": "sold", "ship": None, "ship_cost": None,
+            "image": None, "offer": None}
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +119,15 @@ def test_a_full_lookup_is_kept_whole():
     comps = [_comp(float(i), f"w{i}") for i in range(120)]
     pricing._db_cache_put(QUERY, "soldcomps", comps)
     assert len(pricing._db_cache_get(QUERY, "soldcomps")) == 120
+
+
+def test_the_photo_and_offer_survive_the_cache():
+    comps = [{**_comp(30.0, "a"), "image": "https://i.example/a.jpg", "offer": True},
+             {**_comp(31.0, "b"), "offer": False}]
+    pricing._db_cache_put(QUERY, "soldcomps", comps)
+    got = pricing._db_cache_get(QUERY, "soldcomps")
+    assert [(c["image"], c["offer"]) for c in got] == [
+        ("https://i.example/a.jpg", True), (None, False)]
 
 
 def test_shipping_survives_the_cache():
