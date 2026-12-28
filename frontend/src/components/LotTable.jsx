@@ -2,8 +2,10 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ask, askText } from '../lib/ask'
 import { missingLots } from '../lib/missing'
 import NumberField from './NumberField'
+import { AuctionProgress, AuctionRunButton } from './AuctionRun'
+import { aiCost, dollars, shouldAsk, startedText } from '../lib/spend'
 import { notify } from '../lib/notice'
-import { enrichLot, compsLot, recheckLot, fetchLot, patchEnrichment, flagComp, enrichBatch, repriceSelected, setWatch, setHidden, hideLike, refreshBidsForLots, analyzeShippingForLots, alertOnce, parseUtc } from '../api'
+import { enrichLot, compsLot, recheckLot, fetchLot, patchEnrichment, flagComp, enrichBatch, repriceSelected, priceAndInspect, stopRun, setHidden, hideLike, refreshBidsForLots, analyzeShippingForLots, alertOnce, parseUtc } from '../api'
 import { aiDone, rowAction } from '../lib/pricing'
 import { PAGE_SIZES, pageButtons, pageWindow, savePageSize, savedPageSize, searchMatches, showingText } from '../lib/paging'
 import { compRows, shippingSummary, ebaySoldUrl } from '../lib/comps'
@@ -449,11 +451,9 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   // Best return first is the default view — that's the question the app
   // exists to answer. Click any header (or the mobile Sort menu) to change it.
   // The Live view reads in the order the auction closes its lots.
-  // The usage log had Watched re-sorted by Closes after nearly every load:
-  // it starts there now, and every view keeps its sort across reloads.
+  // Every view keeps its sort across reloads.
   const [sort, setSort] = useState(() => remembered.sort ?? savedSort(viewKey)
-    ?? (liveView ? { key: 'lot_number', dir: 1 }
-      : viewKey === 'watched' ? { key: 'closes', dir: 1 } : { key: 'roi', dir: -1 }))
+    ?? (liveView ? { key: 'lot_number', dir: 1 } : { key: 'roi', dir: -1 }))
   const [colFilters, setColFilters] = useState(remembered.colFilters ?? {})
   // Phone layout: the filters live behind a toggle. Twelve selects at the
   // top of a 375px screen pushed the first card below the fold; the label
@@ -717,16 +717,10 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     }
   }
 
-  // The lock is the point, so getting past it costs a confirmation and
-  // works on exactly one lot.
+  // The lock keeps bulk runs from paying for a lot twice. This link is one
+  // lot, by name, for half a cent - pressing it is the decision.
   async function handleRecheck(lotId) {
-    // Claimed before the question, so a second press can't open a second one.
     if (!claimRow(lotId)) return
-    if (!(await ask('This lot was already priced by AI.\n\nRe-checking it '
-                    + 'spends another AI call on this one lot.', { confirmLabel: 'Re-check with AI' }))) {
-      releaseRow(lotId)
-      return
-    }
     try {
       await recheckLot(lotId)
       poll(lotId)
@@ -750,7 +744,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
       </button>
     )
     // A locked lot keeps its disabled button, so the guard stays visible;
-    // the way past it is a separate, quieter control that asks first.
+    // the way past it is a separate, quieter control, for one lot at a time.
     if (a.step !== 'locked') return button
     return (
       <>
@@ -769,13 +763,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   async function handleCorrect(lotId, field, value) {
     try {
       const updated = await patchEnrichment(lotId, { [field]: value === '' ? null : value })
-      onLotUpdated(updated)
-    } catch (e) { alertOnce(e.message) }
-  }
-
-  async function handleWatch(lotId, watched) {
-    try {
-      const updated = await setWatch(lotId, watched)
       onLotUpdated(updated)
     } catch (e) { alertOnce(e.message) }
   }
@@ -891,14 +878,56 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   }
   const pageIds = (lots) => inPageOrder(lots).map((l) => l.lot_id)
 
-  // Bulk pricing leaves out lots that can never be gold mines - too big for
-  // the mailer or over 10 lb - so nothing is spent on them. Say so, or a run
-  // smaller than the button promised reads as lots gone missing.
-  function noteSkipped(r) {
-    const n = r?.skipped_wont_be_gold
-    if (n) notify(`Skipped ${n.toLocaleString()} ${n === 1 ? 'lot' : 'lots'} that can't be a gold mine `
-                  + '(too big for your mailer or over 10 lb), so nothing was spent on them.')
+  // Every bulk run starts through here. A small one just starts: the notice
+  // says what it costs and carries Stop. A bigger one asks first
+  // (lib/spend). `send` makes the call and says what was started; `stop`
+  // names it for the Stop button.
+  async function startRun({ cost = 0, lookups = 0, question, confirmLabel, send, nothing }) {
+    if (queuing) return
+    if (shouldAsk({ cost, lookups }) && !await ask(question, { confirmLabel })) return
+    // Busy until the server answers: silence after a press read as the
+    // button being broken.
+    setQueuing(true)
+    try {
+      const { started, stop } = await send()
+      onRefresh?.()
+      if (!started.pricing && !started.inspecting) {
+        notify(started.skipped ? startedText(started) : nothing)
+        return
+      }
+      notify(startedText(started), { label: 'Stop', onClick: () => handleStop(stop) })
+    } catch (e) {
+      alertOnce(e.message)
+    } finally {
+      setQueuing(false)
+    }
   }
+
+  async function handleStop(what) {
+    try {
+      await stopRun(what)
+      notify('Stopped. What was already finished is kept.')
+      onRefresh?.()
+    } catch (e) { alertOnce(e.message) }
+  }
+
+  const priceLots = (ids, question) => startRun({
+    lookups: ids.length, question, confirmLabel: `Price ${ids.length.toLocaleString()}`,
+    nothing: 'Nothing to price: those lots already have a value.',
+    send: async () => {
+      const r = await repriceSelected(ids, { inPageOrder: true })
+      return { started: { pricing: r.repricing, skipped: r.skipped_wont_be_gold }, stop: { jobId: r.job_id } }
+    },
+  })
+
+  const inspectLots = (ids, question) => startRun({
+    cost: aiCost(ids.length), question, confirmLabel: `Inspect ${ids.length.toLocaleString()}`,
+    nothing: 'Nothing to inspect: those lots are already done or in progress.',
+    send: async () => {
+      const r = await enrichBatch(ids, { inPageOrder: true })
+      return { started: { inspecting: r.queued, skipped: r.skipped_wont_be_gold }, stop: { lotIds: ids } }
+    },
+  })
 
   const unpricedShown = sorted
     .filter((l) => l.enrichment?.est_resale == null && l.enrichment?.status !== 'queued')
@@ -915,21 +944,11 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                    && l.enrichment?.est_resale != null
                    && Number(l.enrichment.est_resale) >= Number(aiMin || 0))
 
-  async function handleCompsMatching() {
-    if (!unpricedShown.length || queuing) return
-    const ok = await ask(
-      `Look up sold comps for the ${unpricedShown.length} unpriced lots matching your filters?\n\n` +
-      `No AI cost - at most one SoldComps request per title (identical titles share one). ` +
-      `Progress appears in the bar at the top of the page.`)
-    if (!ok) return
-    setQueuing(true)
-    try {
-      const r = await repriceSelected(pageIds(unpricedShown), { inPageOrder: true })
-      noteSkipped(r)
-      if (r.already_running) notify('A re-price is already running; let it finish first.')
-      onRefresh?.()
-    } catch (e) { alertOnce(e.message) }
-    finally { setQueuing(false) }
+  function handleCompsMatching() {
+    if (!unpricedShown.length) return
+    return priceLots(pageIds(unpricedShown),
+      `Look up sold comps for the ${unpricedShown.length.toLocaleString()} unpriced lots matching your filters?\n\n`
+      + `No AI cost - at most one SoldComps request per title (identical titles share one).`)
   }
 
   // One auction's lots that "Further inspect with AI" would run on: priced,
@@ -947,88 +966,58 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     .filter((l) => rowAction(l.enrichment || {}, pollingIds.has(l.lot_id)).step === 'comps'
                    && !(l.item_closed ?? l.auction_closed))
 
-  async function handlePriceAuction(g) {
-    const targets = auctionUnpriced(g)
-    if (!targets.length || queuing) return
-    const ok = await ask(
-      `Look up sold comps for the ${targets.length} unpriced `
-      + `${targets.length === 1 ? 'lot' : 'lots'} at ${g.name}?\n\n`
-      + `No AI cost - at most one SoldComps request per title, top of the page first. `
-      + `Progress appears in the bar at the top of the page.`)
-    if (!ok) return
-    setQueuing(true)
-    try {
-      const r = await repriceSelected(pageIds(targets), { inPageOrder: true })
-      noteSkipped(r)
-      if (r.already_running) notify('A re-price is already running; let it finish first.')
-      onRefresh?.()
-    } catch (e) {
-      alertOnce(e.message)
-    } finally {
-      setQueuing(false)
-    }
+  function handlePriceAuction(g) {
+    const ids = pageIds(auctionUnpriced(g))
+    if (!ids.length) return
+    return priceLots(ids,
+      `Look up sold comps for the ${ids.length.toLocaleString()} unpriced lots at ${g.name}?\n\n`
+      + `No AI cost - at most one SoldComps request per title.`)
   }
 
-  async function handleEnrichAuction(g) {
-    const targets = auctionAiTargets(g)
-    if (!targets.length || queuing) return
-    const cost = (targets.length * 0.005).toFixed(2)
-    const ok = await ask(
-      `Further inspect with AI the ${targets.length} priced ${targets.length === 1 ? 'lot' : 'lots'} `
-      + `at ${g.name} that haven't had one?\n\n`
-      + `AI reads each one's photo and listing for condition and a closer identification, `
-      + `then prices it again - roughly $${cost} of API usage, top of the page first.\n\n`
-      + `Progress appears in the bar at the top of the page.`)
-    if (!ok) return
-    setQueuing(true)
-    try {
-      const r = await enrichBatch(pageIds(targets), { inPageOrder: true })
-      noteSkipped(r)
-      onRefresh?.()
-      if (!r.queued) notify('Nothing to queue - those lots are already inspected or in progress.')
-    } catch (e) {
-      alertOnce(e.message)
-    } finally {
-      setQueuing(false)
-    }
+  function handleEnrichAuction(g) {
+    const ids = pageIds(auctionAiTargets(g))
+    if (!ids.length) return
+    return inspectLots(ids,
+      `AI-inspect the ${ids.length.toLocaleString()} priced lots at ${g.name} that haven't had one?\n\n`
+      + `AI reads each one's photo and listing, then prices it again. About ${dollars(aiCost(ids.length))}.`)
   }
 
-  async function handleEnrichMatching() {
-    if (!aiTargets.length || queuing) return
-    const cost = (aiTargets.length * 0.005).toFixed(2)
-    const ok = await ask(
-      `AI-check the ${aiTargets.length} lots worth $${aiMin}+ that haven't had one?
+  // The usual two presses - price, wait, come back, inspect - as one. The
+  // server does the second half itself, so the tab can be closed.
+  function handlePriceAndInspect(g) {
+    const ids = pageIds([...auctionUnpriced(g), ...auctionAiTargets(g)])
+    if (!ids.length) return
+    const toPrice = auctionUnpriced(g).length
+    return startRun({
+      cost: aiCost(ids.length), lookups: toPrice,
+      question: `Price and inspect ${ids.length.toLocaleString()} lots at ${g.name}?\n\n`
+        + `Up to ${dollars(aiCost(ids.length))} of AI, if every lot is worth checking. `
+        + `Gold mines get a second check, about half a cent each.`
+        + (toPrice ? `\n\nAlso up to ${toPrice.toLocaleString()} SoldComps requests, one per title.` : ''),
+      confirmLabel: `Price and inspect ${ids.length.toLocaleString()}`,
+      nothing: 'Nothing to do: those lots are already done or in progress.',
+      send: async () => {
+        const r = await priceAndInspect(ids)
+        return {
+          started: { pricing: r.pricing, inspecting: r.inspecting, thenInspect: true,
+                     skipped: r.skipped_wont_be_gold },
+          stop: { auctionId: g.auctionId },
+        }
+      },
+    })
+  }
 
-` +
-      `AI reads each one's photo and listing for condition and a closer identification, ` +
-      `then prices it again - roughly $${cost} of API usage, top of the page first.
-
-` +
-      `Progress appears in the bar at the top of the page.`
-    )
-    if (!ok) return
-    // Busy state until the server answers: queueing a big batch takes a
-    // moment, and total silence after "OK" read as the button being broken.
-    setQueuing(true)
-    try {
-      const r = await enrichBatch(pageIds(aiTargets), { inPageOrder: true })
-      noteSkipped(r)
-      onRefresh?.()
-      if (!r.queued) {
-        notify('Nothing to queue — those lots are already enriched or in progress.')
-      }
-    } catch (e) {
-      // This had NO error handling — a failed request showed nothing at all.
-      alertOnce(e.message)
-    } finally {
-      setQueuing(false)
-    }
+  function handleEnrichMatching() {
+    if (!aiTargets.length) return
+    return inspectLots(pageIds(aiTargets),
+      `AI-check the ${aiTargets.length.toLocaleString()} lots worth $${aiMin}+ that haven't had one?\n\n`
+      + `AI reads each one's photo and listing, then prices it again. About ${dollars(aiCost(aiTargets.length))}.`)
   }
 
   // --- bulk actions on the selection ------------------------------------
   const selectedInView = inView(selected, sorted)
 
-  // Per-lot endpoints (hide, watch) a few at a time: sequential is slow on
+  // Per-lot endpoints (hide) a few at a time: sequential is slow on
   // a hundred lots, all-at-once is a request storm. Every settled result
   // updates its row; a failure names itself once and the rest carry on.
   async function bulkEach(ids, fn) {
@@ -1041,16 +1030,13 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     }
   }
 
-  async function handleBulkPrice() {
+  function handleBulkPrice() {
     const ids = pageIds(selectedInView
       .filter((l) => !['success', 'queued'].includes(l.enrichment?.status)))
     if (!ids.length) { notify('Every selected lot is already priced or in progress.'); return }
-    const cost = (ids.length * 0.005).toFixed(2)
-    if (!await ask(`Price ${ids.length} selected lots?\n\nEach runs an AI pass and a comp `
-                        + `lookup — roughly $${cost} of API usage, in the order shown.`)) return
-    setQueuing(true)
-    try { noteSkipped(await enrichBatch(ids, { inPageOrder: true })); onRefresh?.() } catch (e) { alertOnce(e.message) }
-    finally { setQueuing(false) }
+    return inspectLots(ids,
+      `AI-check ${ids.length.toLocaleString()} selected lots?\n\nEach gets an AI pass and a comp `
+      + `lookup. About ${dollars(aiCost(ids.length))}, in the order shown.`)
   }
 
   // Only the selected lots with no value yet. A lot that already has a price
@@ -1059,22 +1045,12 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   const selectedUnpriced = selectedInView
     .filter((l) => l.enrichment?.est_resale == null && l.enrichment?.status !== 'queued')
 
-  async function handleBulkComps() {
+  function handleBulkComps() {
     const ids = pageIds(selectedUnpriced)
     if (!ids.length) { notify('Every selected lot already has a value.'); return }
-    const skipped = selectedInView.length - ids.length
-    if (!await ask(`Look up sold comps for the ${ids.length} selected lots with no value yet, `
-                        + `using their titles as-is?\n\nNo AI cost. At most ${ids.length} SoldComps `
-                        + `requests against your plan - identical titles share one.`
-                        + (skipped ? `\n\n${skipped} selected lots already have a value and are left alone.` : ''))) return
-    setQueuing(true)
-    try {
-      const r = await repriceSelected(ids, { inPageOrder: true })
-      noteSkipped(r)
-      if (r.already_running) notify('A re-price is already running; let it finish first.')
-      onRefresh?.()
-    } catch (e) { alertOnce(e.message) }
-    finally { setQueuing(false) }
+    return priceLots(ids,
+      `Look up sold comps for the ${ids.length.toLocaleString()} selected lots with no value yet?\n\n`
+      + `No AI cost. At most ${ids.length.toLocaleString()} SoldComps requests - identical titles share one.`)
   }
 
   // Both of these are per-auction underneath: HiBid serves a whole catalogue
@@ -1140,8 +1116,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     await bulkEach(ids, (id) => setHidden(id, hidden))
     if (hidden && ids.length > 1) notify(`Hid ${ids.length.toLocaleString()} lots.`)
   }
-  const handleBulkWatch = (watched) =>
-    bulkEach(selectedInView.map((l) => l.lot_id), (id) => setWatch(id, watched))
 
   const smallBtn = { fontSize: 13, padding: '4px 9px' }
   // A button reading "AI check 0 worth" is a control that cannot do
@@ -1152,7 +1126,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
       {aiTargets.length > 0 ? (
         <button onClick={handleEnrichMatching} disabled={queuing}
-                title="AI reads the photo and listing for condition and a closer identification, then prices again. Only lots already priced at or above the amount, most valuable first (asks first, shows cost)">
+                title="AI reads the photo and listing for condition and a closer identification, then prices again. Only lots already priced at or above the amount, top of the page first. Asks first only over $1">
           AI check {aiTargets.length.toLocaleString()} worth
         </button>
       ) : (
@@ -1201,13 +1175,13 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
       <button className="primary" style={smallBtn} onClick={handleBulkComps}
               disabled={queuing || !selectedUnpriced.length}
               data-track="Comps only (selected lots)"
-              title="Sold-comps lookup on the selected lots that have no value yet, on their titles as-is. Lots already priced are left alone. No AI cost (asks first, shows the request count)">
+              title="Sold-comps lookup on the selected lots that have no value yet, on their titles as-is. Lots already priced are left alone. No AI cost">
         {selectedUnpriced.length
           ? `Price ${selectedUnpriced.length.toLocaleString()} with comps (no AI)`
           : 'All selected are priced'}
       </button>
       <button style={smallBtn} onClick={handleBulkPrice} disabled={queuing}
-              title="AI reads each selected lot's photo and listing for condition and a closer identification, then prices it (asks first, shows cost)">
+              title="AI reads each selected lot's photo and listing for condition and a closer identification, then prices it. Asks first only over $1">
         AI check selected
       </button>
       <button style={smallBtn} onClick={() => handleSelectionJob('bids')}
@@ -1224,8 +1198,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
       </button>
       <button style={smallBtn} onClick={() => handleBulkHide(true)}>Hide</button>
       <button style={smallBtn} onClick={() => handleBulkHide(false)}>Unhide</button>
-      <button style={smallBtn} onClick={() => handleBulkWatch(true)}>Watch</button>
-      <button style={smallBtn} onClick={() => handleBulkWatch(false)}>Unwatch</button>
       <button style={smallBtn} onClick={() => setSelected(new Set())}>Clear selection</button>
     </div>
   )
@@ -1301,17 +1273,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                        onChange={() => setSelected(toggle(selected, lot.lot_id))}
                        title="Select this lot for a bulk action"
                        style={{ marginRight: 6, transform: 'scale(1.2)' }} />
-                <button
-                  className="bare"
-                  onClick={() => handleWatch(lot.lot_id, !lot.watched)}
-                  data-track={lot.watched ? 'Stop watching lot' : 'Watch lot'}
-                  aria-label="Watch lot" aria-pressed={!!lot.watched}
-                  title={lot.watched ? 'Watching — phone alert when closing (tap to stop)'
-                                     : 'Watch: phone alert when this closes within 2 hours'}
-                  style={{ fontSize: 16, padding: '0 4px 0 0',
-                           opacity: lot.watched ? 1 : 0.45 }}>
-                  {lot.watched ? '★' : '☆'}
-                </button>
                 <button
                   className="bare"
                   onClick={() => handleHide(lot.lot_id, !lot.hidden)}
@@ -1552,7 +1513,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   }
 
   // Live Auction mode, per auction: the switch, and while on, how fresh the
-  // bids are and how many watched lots have gone past your max.
+  // bids are.
   function liveControl(g) {
     const a = g.auction
     if (!a || !a.hibid_id || !onSetLive) return null
@@ -1560,8 +1521,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     if (!open && !a.live) return null
     const ago = a.live_refreshed_at
       ? Math.max(0, Math.round((now - parseUtc(a.live_refreshed_at).getTime()) / 1000)) : null
-    const pastMax = a.live ? g.lots.filter((l) => l.watched && l.enrichment?.max_bid != null
-      && Number(l.current_bid) > Number(l.enrichment.max_bid)).length : 0
     return (
       <span className="live-control">
         <button type="button" role="switch" aria-checked={!!a.live}
@@ -1577,9 +1536,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
           <span className="live-track" aria-hidden="true"><span className="live-knob" /></span>
           {a.live ? (a.live_auto ? 'Live · auto' : 'Live') : 'Live off'}
         </button>
-        {pastMax > 0 && (
-          <span className="live-past-max">{pastMax} watched past your max</span>
-        )}
       </span>
     )
   }
@@ -1626,7 +1582,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     const open = isGroupOpen(g)
     const closedCount = open ? 0 : g.lots.length
     const filteredOut = Math.max(0, (loadedByAuction[g.auctionId] ?? g.lots.length) - g.lots.length)
-    const unwatched = g.featured.filter((l) => !l.watched)
     const missing = missingLots(a)
     return (
       // Clicking anywhere on the header that isn't one of its own controls
@@ -1662,22 +1617,10 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 {/hibid\.com/i.test(a.source_url) ? 'Open on HiBid' : 'Open auction page'}
               </a>
             )}
-            {auctionUnpriced(g).length > 0 && (
-              <button type="button" className="group-import group-act" data-track="Price this auction (comps)"
-                      disabled={queuing}
-                      title={`Look up sold comps for every unpriced lot here (${auctionUnpriced(g).length}), soonest-closing first. No AI cost; asks first.`}
-                      onClick={() => handlePriceAuction(g)}>
-                Price {auctionUnpriced(g).length.toLocaleString()} unpriced
-              </button>
-            )}
-            {auctionAiTargets(g).length > 0 && (
-              <button type="button" className="group-import group-act" data-track="AI-inspect this auction"
-                      disabled={queuing}
-                      title={`Further inspect with AI every priced lot here that hasn't had one (${auctionAiTargets(g).length}), most valuable first. Asks first and shows the cost.`}
-                      onClick={() => handleEnrichAuction(g)}>
-                AI-inspect {auctionAiTargets(g).length.toLocaleString()}
-              </button>
-            )}
+            <AuctionRunButton auctionId={g.auctionId} disabled={queuing}
+                              toPrice={auctionUnpriced(g).length} toInspect={auctionAiTargets(g).length}
+                              onStart={() => handlePriceAndInspect(g)}
+                              onStop={() => handleStop({ auctionId: g.auctionId })} />
             {missing > 0 && onImportMissing && (
               <button type="button" className="group-import" data-track="Import N missing"
                       title={`${missing.toLocaleString()} lots still open on HiBid aren't imported. Import them (free, no AI calls).`}
@@ -1713,6 +1656,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
               </span>
             )}
           </span>
+          <AuctionProgress auctionId={g.auctionId} auction={a} />
           {pickupLine(a)}
         </div>
         {g.hasGold ? (
@@ -1723,13 +1667,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 {money(g.basketBids)} in current bids · about {money(g.basketResale)} resale
               </div>
             </div>
-            {unwatched.length > 0 && (
-              <button type="button" data-track="Watch the gold mines and add-ons"
-                      title="Get a phone alert before each of these closes"
-                      onClick={() => bulkEach(unwatched.map((l) => l.lot_id), (id) => setWatch(id, true))}>
-                {unwatched.length === 1 ? 'Watch it' : `Watch these ${unwatched.length}`}
-              </button>
-            )}
           </div>
         ) : (
           <span className="group-meta">
@@ -1805,8 +1742,8 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 onClick={handleEnrichMatching}
                 data-track="AI check worth (header)"
                 title={`AI-check the ${aiTargets.length} lots in view worth $${aiMin}+ that `
-                       + `have not had one, most valuable first. Same action as the `
-                       + `button above the table; it asks first and shows the cost.`}
+                       + `have not had one, top of the page first. Same action as the `
+                       + `button above the table; it asks first only over $1.`}
                 style={{ fontSize: 12, padding: '3px 9px' }}>
                 {queuing ? <><span className="spinner" />Queuing…</>
                          : `AI check ${aiTargets.length.toLocaleString()}`}
@@ -1819,20 +1756,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     const d = ev.currentTarget.closest('details')
     if (d) d.open = false
   }
-
-  const starButton = (lot) => (
-    <button type="button" className="bare icon-btn"
-            aria-label={lot.watched ? 'Stop watching lot' : 'Watch lot'}
-            title={lot.watched ? 'Watching - phone alert when this closes within 2 hours (click to stop)'
-                               : 'Watch: phone alert when this closes within 2 hours'}
-            data-track={lot.watched ? 'Stop watching lot' : 'Watch lot'}
-            onClick={() => handleWatch(lot.lot_id, !lot.watched)}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill={lot.watched ? 'currentColor' : 'none'}
-           stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
-      </svg>
-    </button>
-  )
 
   // The row's price / AI button, but only when pressing it does something.
   // A lot the AI already checked shows a disabled "AI checked" - true, and
@@ -2086,7 +2009,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
         </td>
         <td className="d-actions">
           {kind !== 'unpriced' && actionableButton(lot, { fontSize: 12, padding: '3px 8px' })}
-          {starButton(lot)}
           {rowMenu(lot)}
         </td>
       </tr>
@@ -2158,12 +2080,11 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
           return act ? (
             <>
               {peek}
-              <div className="d-card-actions">{act}{starButton(lot)}{rowMenu(lot)}</div>
+              <div className="d-card-actions">{act}{rowMenu(lot)}</div>
             </>
           ) : (
             <div className="d-card-actions">
               <div style={{ flex: 1, minWidth: 0 }}>{peek}</div>
-              {starButton(lot)}
               {rowMenu(lot)}
             </div>
           )
@@ -2257,7 +2178,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
             <th key={h.label} className={h.num ? 'num' : undefined}
                 aria-sort={sort.key === h.sort ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
               <button type="button" className="th-sort" onClick={() => handleSort(h.sort)} title="Sort by this"
-                      data-track={`Sort by ${h.label}`}>
+                      data-notrack>
                 {h.label}
                 <span className={`sort-arrows${sort.key === h.sort ? (sort.dir === 1 ? ' asc' : ' desc') : ''}`}
                       aria-hidden="true"><span>▲</span><span>▼</span></span>
@@ -2407,18 +2328,6 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 {lot.lot_number || '—'}
               </td>
               <td style={cell}>
-                <button
-                  className="bare"
-                  onClick={() => handleWatch(lot.lot_id, !lot.watched)}
-                  data-track={lot.watched ? 'Stop watching lot' : 'Watch lot'}
-                  aria-label="Watch lot" aria-pressed={!!lot.watched}
-                  title={lot.watched
-                    ? 'Watching — you get a phone alert when this closes within 2 hours (click to stop)'
-                    : 'Watch: get a phone alert when this lot closes within 2 hours'}
-                  style={{ fontSize: 15, padding: '0 4px 0 0',
-                           opacity: lot.watched ? 1 : 0.45 }}>
-                  {lot.watched ? '★' : '☆'}
-                </button>
                 <button
                   className="bare"
                   onClick={() => handleHide(lot.lot_id, !lot.hidden)}
@@ -2665,7 +2574,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
               style={c.key === 'title' ? { width: '28%', minWidth: 220 } : undefined}
             >
               <button type="button" className="th-sort" onClick={() => handleSort(c.key)}
-                      title="Sort by this" data-track={`Sort by ${c.label}`}>
+                      title="Sort by this" data-notrack>
               {c.label}
               <span className={`sort-arrows${sort.key === c.key ? (sort.dir === 1 ? ' asc' : ' desc') : ''}`}
                     aria-hidden="true">

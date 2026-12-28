@@ -74,10 +74,22 @@ export function makeTracker({
 // the click as well doubled every one. A button can name itself with
 // data-track when its label is shared with a different button.
 export function buttonName(b) {
-  if (!b) return null
+  // data-notrack: its handler logs a better event itself (a sort, with its key).
+  if (!b || b.dataset?.notrack !== undefined) return null
   const cls = b.classList
   if (cls && (cls.contains('tab') || cls.contains('subtab'))) return null
   return normalizeLabel(b.dataset?.track || b.innerText || b.title || 'button')
+}
+
+// The control a click landed on. Links and fold-outs count only when they
+// carry data-track: "Open on HiBid" and the ROI breakdown were named for the
+// log from the start and never reached it, because only buttons were looked
+// for. A fold-out counts when it opens, not when it closes.
+export function clickedControl(target) {
+  const c = target?.closest?.('button, a[data-track], summary[data-track]')
+  if (!c) return null
+  if (c.tagName === 'SUMMARY' && c.parentElement?.open) return null
+  return c
 }
 
 // What a checkbox is called in the log: its own name if it has one, else
@@ -99,13 +111,12 @@ const tracker = makeTracker({
 
 export const track = tracker.track
 
-// Every button on the page, counted by its label, without touching each
+// Every button, named link and named fold-out, counted without touching each
 // handler: one delegated listener. Checkboxes count by their title (the
 // selection boxes carry one). Returns the uninstaller.
 export function installTracking(root = document) {
   const onClick = (ev) => {
-    const b = ev.target && ev.target.closest && ev.target.closest('button')
-    const name = buttonName(b)
+    const name = buttonName(clickedControl(ev.target))
     if (name) track('button', { name })
   }
   const onChange = (ev) => {

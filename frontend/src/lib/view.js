@@ -10,15 +10,16 @@
 
 export const VIEW_KEY = 'auctionscout.view'
 // Find auctions, the auctions you have imported from, your inventory, the
-// lots you are watching, the auctions you have switched live, and the work
-// still to do.
-export const VIEWS = ['auctions', 'saved', 'items', 'watched', 'live', 'queue']
+// auctions you have switched live, and the work still to do.
+export const VIEWS = ['auctions', 'saved', 'items', 'live', 'queue']
 export const DEFAULT_VIEW = 'auctions'
 
 // Views that no longer exist, and where their links and saved preferences
 // land instead. "Priced inventory" folded into the inventory once lots were
-// grouped by auction: the grouped view already puts what's priced first.
-export const RETIRED_VIEWS = { priced: 'items' }
+// grouped by auction: the grouped view already puts what's priced first. Watched lots went
+// unused, so their tab and stars came off (2026-12-28); the marks are still
+// stored, and the server still keeps those lots when closed items are flushed.
+export const RETIRED_VIEWS = { priced: 'items', watched: 'items' }
 
 // Anyone can type anything after the #, and an unrecognised value would
 // match neither panel and render a blank page. Returns null for "no usable

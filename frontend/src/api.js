@@ -57,7 +57,7 @@ export function alertOnce(msg) {
   window.alert(msg)
 }
 
-export function fetchLots({ auctionIds, category, status, roiStatus, boloOnly, pricedOnly, flaggedOnly, watchedOnly, offset } = {}) {
+export function fetchLots({ auctionIds, category, status, roiStatus, boloOnly, pricedOnly, flaggedOnly, offset } = {}) {
   const params = new URLSearchParams()
   // 2000 per page everywhere: a 6000-lot payload crashed phone tabs and
   // strained the backend. Big auctions page in with `offset` via the
@@ -72,7 +72,6 @@ export function fetchLots({ auctionIds, category, status, roiStatus, boloOnly, p
   if (boloOnly) params.set('bolo_only', 'true')
   if (pricedOnly) params.set('priced_only', 'true')
   if (flaggedOnly) params.set('flagged_only', 'true')
-  if (watchedOnly) params.set('watched_only', 'true')
   return request(`/lots?${params}`)
 }
 
@@ -121,6 +120,19 @@ export function enrichBatch(lotIds, { inPageOrder = false } = {}) {
   })
 }
 
+// One press for an auction: comps for its unpriced lots, then AI for all.
+export function priceAndInspect(lotIds) {
+  return request('/lots/price-and-inspect', { method: 'POST', body: JSON.stringify({ lot_ids: lotIds }) })
+}
+
+// Stops one run and nothing else: { jobId }, { lotIds } or { auctionId }.
+export function stopRun({ jobId = null, lotIds = [], auctionId = null }) {
+  return request('/lots/stop-run', {
+    method: 'POST',
+    body: JSON.stringify({ job_id: jobId, lot_ids: lotIds, auction_id: auctionId }),
+  })
+}
+
 export function patchEnrichment(lotId, changes) {
   return request(`/lots/${lotId}/enrichment`, {
     method: 'PATCH',
@@ -138,7 +150,7 @@ export function flagComp(lotId, { flagged = true, note } = {}) {
   })
 }
 
-export function fetchLotCount({ auctionIds, category, status, roiStatus, boloOnly, pricedOnly, flaggedOnly, watchedOnly } = {}) {
+export function fetchLotCount({ auctionIds, category, status, roiStatus, boloOnly, pricedOnly, flaggedOnly } = {}) {
   const params = new URLSearchParams()
   for (const id of auctionIds || []) params.append('auction_id', id)
   if (category) params.set('category', category)
@@ -147,7 +159,6 @@ export function fetchLotCount({ auctionIds, category, status, roiStatus, boloOnl
   if (boloOnly) params.set('bolo_only', 'true')
   if (pricedOnly) params.set('priced_only', 'true')
   if (flaggedOnly) params.set('flagged_only', 'true')
-  if (watchedOnly) params.set('watched_only', 'true')
   return request(`/lots/count?${params}`)
 }
 
@@ -304,10 +315,6 @@ export function flushClosed(dryRun = false) {
 export function analyzeShipping(dryRun = false) {
   const q = dryRun ? '?dry_run=true' : ''
   return request(`/auctions/analyze-shipping${q}`, { method: 'POST' })
-}
-
-export function setWatch(lotId, watched) {
-  return request(`/lots/${lotId}/watch?watched=${watched}`, { method: 'POST' })
 }
 
 export function setHidden(lotId, hidden) {

@@ -515,7 +515,7 @@ tr.row-overbid td:first-child { box-shadow: inset 3px 0 0 var(--overbid-accent);
     padding-inline: 12px;
   }
 
-  /* Inline text buttons (hide, watch, forget) sit in a row inside a card.
+  /* Inline text buttons (hide, forget) sit in a row inside a card.
      Square them off so neighbours can't be hit by mistake. */
   button.bare {
     min-width: 44px;
@@ -672,7 +672,7 @@ tr.row-addon td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 
 .badge.hard { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-weight: 600; }
 
-/* Row actions live at the end of the row: price or re-check, watch, and a
+/* Row actions live at the end of the row: price or re-check, and a
    menu for the rest. */
 .d-actions { white-space: nowrap; text-align: right; }
 .d-actions > * { vertical-align: middle; }
@@ -793,7 +793,6 @@ details.peek > summary::-webkit-details-marker { display: none; }
   .live-toggle.on .live-dot { animation: live-pulse 1.6s ease-in-out infinite; }
 }
 @keyframes live-pulse { 50% { opacity: 0.35; } }
-.live-past-max { font-size: 13px; font-weight: 700; color: var(--danger); }
 
 /* The Live switch: a real toggle, so it reads as a setting, not a link. */
 .live-switch {
@@ -1012,3 +1011,8 @@ a.group-hibid:hover { text-decoration: none; }
 
 /* Karat and weight, from the listing ("18K · 4.42g"). */
 .badge.metal { background: var(--badge-bg); color: var(--text); font-weight: 600; border: 1px solid var(--border-strong); }
+
+/* "Priced 80 of 118" in an auction header. Blue while it's moving, never
+   green: green says gold mine. */
+.group-progress { display: block; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+.group-progress.running { color: var(--hover-ink); font-weight: 600; }

@@ -3,7 +3,9 @@ import { ask } from './lib/ask'
 import { missingLots } from './lib/missing'
 import NumberField from './components/NumberField'
 import { notify } from './lib/notice'
-import { fetchLots, fetchLotCount, fetchAuctions, fetchCategories, fetchLotCategories, scanAuctions, importLots, importAllAuctions, flushClosed, refreshBids, reinspectNoComps, repriceUnpriced, fetchSettings, saveTargetRoi, saveMailerSize, saveGoldRules, saveDriveFrom, clearDriveFrom, setAuctionLive, addFavoriteHouse, removeFavoriteHouse, setAuctionHidden, fetchDismissed, undismissAuction, alertOnce, parseUtc } from './api'
+import { runs } from './lib/runs'
+import { aiCost, dollars, shouldAsk, startedText } from './lib/spend'
+import { stopRun, fetchLots, fetchLotCount, fetchAuctions, fetchCategories, fetchLotCategories, scanAuctions, importLots, importAllAuctions, flushClosed, refreshBids, reinspectNoComps, repriceUnpriced, fetchSettings, saveTargetRoi, saveMailerSize, saveGoldRules, saveDriveFrom, clearDriveFrom, setAuctionLive, addFavoriteHouse, removeFavoriteHouse, setAuctionHidden, fetchDismissed, undismissAuction, alertOnce, parseUtc } from './api'
 import { fetchNeverRules } from './api'
 import { auctionClosed } from './lib/pacing'
 import { houseRatioLabel, houseRatioTitle } from './lib/calibration'
@@ -33,7 +35,7 @@ const panelLegend = { padding: 0, marginBottom: 2, fontSize: 11,
 const panelRow = { display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }
 
 // The inventory filters, and what each starts at. A view keeps its own
-// set: tightening My Watched Items no longer tightens My Inventory. Module
+// set: tightening Live no longer tightens My Inventory. Module
 // level so a default is the same object every render - a fresh [] or {}
 // each time would re-run every effect that depends on it.
 // "Houston, TX", "TX" or "—": a sale with no city printed ", TX".
@@ -70,16 +72,9 @@ const FILTER_DEFAULTS = {
 // Where a view's defaults differ from the inventory's. Live starts with
 // every box unchecked: while bidding, a lot you can't see is a lot you
 // can't react to. The filters are all still there to switch on.
-// Watched starts the same way, bar closed lots: these are lots you picked
-// by hand, and the usage log had all seven other rules switched off within
-// three seconds of opening it.
 const VIEW_FILTER_DEFAULTS = {
   live: {
     hideLowValue: false, hideHardShip: false, hideNoUsShip: false, hideClosed: false,
-    hideOverMax: false, hideFar: false, hidePowered: false, hideNever: false,
-  },
-  watched: {
-    hideLowValue: false, hideHardShip: false, hideNoUsShip: false,
     hideOverMax: false, hideFar: false, hidePowered: false, hideNever: false,
   },
 }
@@ -99,11 +94,11 @@ export default function App() {
   // throws outright in some privacy modes rather than returning null.
   const [view, setView] = useState(
     () => initialView(window.location.hash, window.localStorage))
-  // Per-view filters: My Watched Items keeps its own set, My Inventory
+  // Per-view filters: Live keeps its own set, My Inventory
   // another. The Auctions tab writes into the inventory's set, so its
   // "View this auction" buttons still land on what they chose.
   const [viewFilters, setViewFilters] = useState({})
-  const filterView = view === 'watched' || view === 'live' ? view : 'items'
+  const filterView = view === 'live' ? view : 'items'
   const filterViewRef = useRef(filterView)
   filterViewRef.current = filterView
   const filterSetters = useRef({})
@@ -138,14 +133,20 @@ export default function App() {
   // pricing - so it belongs to neither Auctions nor Inventory.
   const TABS = [
     { key: 'auctions', label: 'Auctions', views: ['auctions', 'saved'] },
-    { key: 'inventory', label: 'Inventory', views: ['items', 'watched', 'live'] },
+    { key: 'inventory', label: 'Inventory', views: ['items', 'live'] },
     { key: 'queue', label: 'Queue', views: ['queue'] },
   ]
   const lastViewIn = useRef({ auctions: 'auctions', inventory: 'items', queue: 'queue' })
   // How much is in the queue, for its pill. The status bar already polls
   // every second; setting the same number again doesn't re-render.
   const [queueN, setQueueN] = useState(0)
-  const onStatus = useCallback((s) => setQueueN(queueCount(s)), [])
+  const refreshRef = useRef(null)
+  const onStatus = useCallback((s) => {
+    setQueueN(queueCount(s))
+    // An auction finished while others are still going: fetch its new prices
+    // now. When everything is finished the bar's onQuiet does it.
+    if (runs.update(s).length && queueCount(s)) refreshRef.current?.()
+  }, [])
   useEffect(() => {
     saveView(view, window.localStorage)
     const tab = TABS.find((t) => t.views.includes(view))
@@ -308,19 +309,12 @@ export default function App() {
 
   const [lotTotal, setLotTotal] = useState(0)
   const [lotsLoadState, setLotsLoadState] = useState('loading')
-  // The two inventory tabs are one panel with one difference: Priced
-  // inventory asks the server for only the lots that carry a value.
-  // Watching is a decision already made, so those lots get their own view
-  // and leave the priced inventory - what stays there is what still needs
-  // one. Fetched by the server rather than filtered here, because a watched
-  // lot need not be priced and would not be in a priced-only page at all.
-  const watchedOnly = view === 'watched'
-  // Unscoped totals for the tab labels - lotTotal follows the filters in
+  // Unscoped total for the tab label - lotTotal follows the filters in
   // view, and a tab label that changed with the filters read as a bug.
-  const [tabCounts, setTabCounts] = useState({ items: null, watched: null })
+  const [tabCounts, setTabCounts] = useState({ items: null })
   const loadTabCounts = useCallback(() => {
-    Promise.all([fetchLotCount({}), fetchLotCount({ watchedOnly: true })])
-      .then(([all, watched]) => setTabCounts({ items: all.total, watched: watched.total }))
+    fetchLotCount({})
+      .then((all) => setTabCounts({ items: all.total }))
       .catch(console.error)
   }, [])
   useEffect(() => { loadTabCounts() }, [loadTabCounts])
@@ -360,7 +354,6 @@ export default function App() {
       // (lib/filters.isGoldMine), so toggling it costs no round trip.
       // Every lot is fetched either way; this only chooses what is shown.
       flaggedOnly: filters.flaggedOnly,
-      watchedOnly,
     }
     // Pages of 2000, fetched AT ONCE rather than one after another. One
     // 6000-row payload crashed phone tabs, so the paging stays; chaining it
@@ -408,14 +401,14 @@ export default function App() {
       console.error(e)
       setLotsLoadState('error')
     })
-  }, [selectedAuctions, categoryFilter, filters, watchedOnly, view, liveKey])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [selectedAuctions, categoryFilter, filters, view, liveKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live Auction mode: every minute, the live auctions' lots (only theirs,
   // within the current view and filters) are fetched again and swapped in,
   // and the auction rows too, for "updated Ns ago". The worker does the
   // HiBid reading on the same minute; this just picks up what it wrote.
   useEffect(() => {
-    if (!liveIds.length || !['items', 'watched', 'live'].includes(view)) return undefined
+    if (!liveIds.length || !['items', 'live'].includes(view)) return undefined
     const inScope = selectedAuctions.length
       ? liveIds.filter((id) => selectedAuctions.includes(id)) : liveIds
     // One at a time, and not from a hidden tab: overlapping polls are what
@@ -428,7 +421,7 @@ export default function App() {
         if (inScope.length) {
           const fresh = await fetchLots({
             auctionIds: inScope, category: categoryFilter || undefined,
-            boloOnly: filters.boloOnly, flaggedOnly: filters.flaggedOnly, watchedOnly,
+            boloOnly: filters.boloOnly, flaggedOnly: filters.flaggedOnly,
           })
           const ids = new Set(inScope)
           setLots((prev) => [...prev.filter((l) => !ids.has(l.auction_id)), ...fresh])
@@ -443,7 +436,7 @@ export default function App() {
     const t = setInterval(tick, 60000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveKey, view, selectedAuctions, categoryFilter, filters, watchedOnly])
+  }, [liveKey, view, selectedAuctions, categoryFilter, filters])
 
   // Accumulate imported auctions as FULL rows, separately from the visible
   // list: scans replace `auctions` with whatever HiBid returned, and your
@@ -516,6 +509,7 @@ export default function App() {
   const syncAuctionStats = useCallback(async () => {
     const fresh = await fetchAuctions()
     rememberAuctions(fresh, { full: true })
+    runs.forgetFinished()
     const byId = Object.fromEntries(fresh.map((a) => [a.id, a]))
     setAuctions((prev) => {
       if (!prev.length) return fresh
@@ -533,6 +527,7 @@ export default function App() {
     loadLots()
     loadTabCounts()
   }, [loadLots, loadLotCategories, syncAuctionStats, loadTabCounts])
+  refreshRef.current = refreshAll
 
   function setScanField(field, value) {
     setScan((prev) => ({ ...prev, [field]: value }))
@@ -702,9 +697,13 @@ export default function App() {
         + (peek.skipped_wont_be_gold
           ? `\n\n${peek.skipped_wont_be_gold} more are left out: too big for your mailer or over 10 lb, so they can't be gold mines.`
           : '')
-      if (!await ask(msg, { confirmLabel: 'Price with comps' })) return
+      if (shouldAsk({ lookups: peek.repricing })
+          && !await ask(msg, { confirmLabel: 'Price with comps' })) return
       const r = await repriceUnpriced(scope)
-      notify(`Queued ${r.repricing} items.`)
+      notify(startedText({ pricing: r.repricing, skipped: r.skipped_wont_be_gold }),
+             r.job_id ? { label: 'Stop', onClick: () => stopRun({ jobId: r.job_id })
+               .then(() => notify('Stopped. What was already finished is kept.'))
+               .catch((e) => alertOnce(e.message)) } : null)
       loadLots()
     } catch (e) { alertOnce(e.message) }
   }
@@ -713,14 +712,14 @@ export default function App() {
     try {
       const peek = await reinspectNoComps(true)
       if (!peek.lots) { notify('Every enriched item in an open auction already has a value.'); return }
-      const cost = (peek.lots * 0.01).toFixed(2)
+      const cost = aiCost(peek.lots, 0.01)
       const msg = `Price ${peek.lots} items individually — the ones with no value yet?\n\n`
         + `AI reads each one's full-size photo, identifies the items, and prices `
-        + `them (real comps first, its own estimate as fallback). Roughly $${cost} `
+        + `them (real comps first, its own estimate as fallback). Roughly ${dollars(cost)} `
         + `of API usage. Progress shows in the bar at the top.`
-      if (!await ask(msg, { confirmLabel: 'Price with AI' })) return
+      if (shouldAsk({ cost }) && !await ask(msg, { confirmLabel: 'Price with AI' })) return
       const r = await reinspectNoComps()
-      notify(`Queued ${r.queued} items for inspection.`)
+      notify(`Inspecting ${r.queued} items, about ${dollars(aiCost(r.queued, 0.01))}. Cancel is in the bar at the top.`)
     } catch (e) { alertOnce(e.message) }
   }
 
@@ -730,8 +729,7 @@ export default function App() {
       if (!peek.lots) { notify('No items from closed auctions to flush.'); return }
       const msg = `Permanently delete ${peek.lots} items from closed auctions?\n\n`
         + `Their enrichment results (the AI calls you paid for) are deleted `
-        + `with them. This can't be undone.\n\n`
-        + `Lots marked watched are kept.`
+        + `with them. This can't be undone.`
       if (!(await ask(msg, { confirmLabel: `Delete ${peek.lots.toLocaleString()} items`, danger: true }))) return
       beginBusy('flush', 'Flushing closed items…')   // moves on from "Counting…"
       const r = await flushClosed()
@@ -1118,11 +1116,6 @@ export default function App() {
         // per-item price, so it can never satisfy this box.
         if (cheapMediaOnly && !(l.media_per_item != null
                                 && l.media_per_item < Number(maxPerItem))) return false
-        // Watched lots stay in the priced inventory. They used to leave it
-        // ("decided, so out of the list"), but watching is now how a basket
-        // is planned - "Watch these 21" on an auction's gold mines - and it
-        // made the best lots of that auction vanish from Priced while All
-        // still showed them. The star marks them; Watched lists them alone.
         return true
       })
       .map((l) => ({ ...l,
@@ -1314,13 +1307,13 @@ export default function App() {
             <button style={{ textAlign: 'left' }}
                     onClick={runBusy('comps-all', 'Counting unpriced items…', handleCompsOnly)}
                     disabled={!!busy['comps-all']}
-                    title="The default way to price: for every unpriced item in view (the ticked auctions and the category dropdown), look up sold comps on its auction title as-is. No AI cost - about one SoldComps request per title (asks first, shows the count)">
+                    title="The default way to price: for every unpriced item in view (the ticked auctions and the category dropdown), look up sold comps on its auction title as-is. No AI cost - about one SoldComps request per title. Asks first only over 500 items">
               {categoryFilter ? `Price all in ${categoryFilter} with comps (no AI)` : 'Price all with comps (no AI)'}
             </button>
             <button style={{ textAlign: 'left' }}
                     onClick={runBusy('inspect-no-value', 'Counting items with no value…', handleInspectNoValue)}
                     disabled={!!busy['inspect-no-value']}
-                    title="For the items comps couldn't price: AI reads each photo, identifies what is in it and prices it (asks first, shows cost)">
+                    title="For the items comps couldn't price: AI reads each photo, identifies what is in it and prices it. Asks first only over $1">
               AI-price what comps missed
             </button>
             {/* Used 21 times in two weeks, so it lives with the other
@@ -1644,14 +1637,12 @@ export default function App() {
               auctions: 'Search',
               saved: `Imported ${importedAuctions.length}`,
               items: `Inventory ${(tabCounts.items ?? lotTotal).toLocaleString()}`,
-              watched: `Watched ${(tabCounts.watched ?? 0).toLocaleString()}`,
               live: liveIds.length ? `● Live ${liveIds.length}` : 'Live',
               queue: queueN ? `Queue ${queueN.toLocaleString()}` : 'Queue',
             }[v] : {
               auctions: 'Search Auctions',
               saved: `Imported Auctions (${importedAuctions.length})`,
               items: `My Inventory (${(tabCounts.items ?? lotTotal).toLocaleString()})`,
-              watched: `My Watched Items (${(tabCounts.watched ?? 0).toLocaleString()})`,
               live: liveIds.length ? `● Live (${liveIds.length})` : 'Live',
               queue: queueN ? `Queue (${queueN.toLocaleString()})` : 'Queue',
             }[v]}
@@ -1876,7 +1867,7 @@ export default function App() {
                     onClick={runBusy('comps-all-saved', 'Counting unpriced items…',
                                      handleCompsAllSaved)}
                     data-track="Price all saved with comps (no AI)"
-                    title="Look up sold comps for every unpriced lot across your saved auctions - no AI (asks first, shows the count)"
+                    title="Look up sold comps for every unpriced lot across your saved auctions - no AI. Asks first only over 500 lots"
                     style={isMobile ? { width: '100%', padding: 10, fontSize: 15 }
                                     : { padding: '8px 18px' }}>
               {busy['comps-all-saved']
@@ -1999,7 +1990,7 @@ export default function App() {
                       <button style={{ flex: '1 1 90px', minWidth: 90, padding: 8 }}
                               disabled={!a.lots_unpriced || !!busy[`comps-${a.id}`]}
                               onClick={runBusy(`comps-${a.id}`, 'Counting unpriced items…', () => handleCompsAuction(a.id))}
-                              title="Look up sold comps for this auction's unpriced lots - no AI (asks first, shows the count)">{enrichAllLabel(a)}</button>
+                              title="Look up sold comps for this auction's unpriced lots - no AI. Asks first only over 500 lots">{enrichAllLabel(a)}</button>
                     </>
                   )}
                 </div>
@@ -2042,7 +2033,7 @@ export default function App() {
                       onClick={runBusy('comps-all-saved', 'Counting unpriced items…',
                                        handleCompsAllSaved)}
                       data-track="Price all saved with comps (no AI)"
-                      title={`Sold comps for every unpriced lot across ${savedUnpriced.auctions} saved auctions - no AI. Asks first, with the count.`}
+                      title={`Sold comps for every unpriced lot across ${savedUnpriced.auctions} saved auctions - no AI. Asks first only over 500 lots.`}
                       style={{ fontSize: 12, padding: '3px 9px' }}>
                       {busy['comps-all-saved']
                         ? <><span className="spinner" />Counting…</>
@@ -2134,7 +2125,7 @@ export default function App() {
                         <button onClick={() => openAuctionItems(a.id)}>View</button>{' '}
                         <button disabled={!a.lots_unpriced || !!busy[`comps-${a.id}`]}
                                 onClick={runBusy(`comps-${a.id}`, 'Counting unpriced items…', () => handleCompsAuction(a.id))}
-                              title="Look up sold comps for this auction's unpriced lots - no AI (asks first, shows the count)">{enrichAllLabel(a)}</button>
+                              title="Look up sold comps for this auction's unpriced lots - no AI. Asks first only over 500 lots">{enrichAllLabel(a)}</button>
                       </>
                     )}
                   </td>
@@ -2153,10 +2144,9 @@ export default function App() {
 
       {view === 'queue' && <QueueView isMobile={isMobile} />}
 
-      {/* The watched list is the same table over a different set, so it
-          renders through the same panel - leaving it out was why the
-          view came up blank rather than empty. */}
-      {(view === 'items' || view === 'watched' || view === 'live') && (<>
+      {/* Live is the same table over a different set, so it renders through
+          the same panel. */}
+      {(view === 'items' || view === 'live') && (<>
       <section style={{ marginBottom: 6, display: 'flex',
                         flexDirection: 'column', gap: 6 }}>
         {/* Row 1: scope (auctions + category) on the left, bulk actions on

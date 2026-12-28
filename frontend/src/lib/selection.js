@@ -30,7 +30,7 @@ export function allSelected(selected, lots) {
   return lots.length > 0 && lots.every((l) => selected.has(l.lot_id))
 }
 
-// Per-lot endpoints (hide, watch) a few at a time: sequential is slow on a
+// Per-lot endpoints (hide) a few at a time: sequential is slow on a
 // hundred lots, all-at-once is a request storm.
 export function chunked(items, size) {
   const out = []

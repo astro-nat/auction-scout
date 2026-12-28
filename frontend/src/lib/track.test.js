@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buttonName, checkboxName, makeTracker, normalizeLabel } from './track'
+import { buttonName, clickedControl, checkboxName, makeTracker, normalizeLabel } from './track'
 
 // A scheduler the test drives by hand, so timer behaviour is exact.
 function manualClock() {
@@ -160,5 +160,28 @@ describe('checkboxName', () => {
 
   it('falls back to "checkbox" only when there is nothing else', () => {
     expect(checkboxName(el())).toBe('checkbox')
+  })
+})
+
+describe('clickedControl', () => {
+  // A click target whose nearest match for the tracker's selector is `node`.
+  const target = (node) => ({ closest: (sel) => (
+    sel.split(', ').some((x) => x.replace('[data-track]', '') === node.tagName.toLowerCase()
+      && (!x.includes('[') || node.dataset.track)) ? node : null) })
+
+  it('counts a named link, and leaves an unnamed one alone', () => {
+    const link = { tagName: 'A', dataset: { track: 'Open auction on HiBid' } }
+    expect(clickedControl(target(link))).toBe(link)
+    expect(clickedControl(target({ tagName: 'A', dataset: {} }))).toBeNull()
+  })
+
+  it('counts a fold-out opening, not closing', () => {
+    const fold = (open) => ({ tagName: 'SUMMARY', dataset: { track: 'ROI breakdown' }, parentElement: { open } })
+    expect(clickedControl(target(fold(false)))).not.toBeNull()
+    expect(clickedControl(target(fold(true)))).toBeNull()
+  })
+
+  it('leaves a sort button to its own sort event', () => {
+    expect(buttonName(el({ text: 'ROI', data: { notrack: '' } }))).toBeNull()
   })
 })

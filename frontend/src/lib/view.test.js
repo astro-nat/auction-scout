@@ -121,15 +121,11 @@ describe('viewUrl', () => {
   })
 })
 
-describe('the watched view', () => {
-  it('is a view the hash can name', () => {
-    expect(viewFromHash('#watched')).toBe('watched')
-    expect(VIEWS).toContain('watched')
-  })
-
-  it('sits between the inventory and the queue', () => {
-    expect(VIEWS.indexOf('watched')).toBeGreaterThan(VIEWS.indexOf('items'))
-    expect(VIEWS.indexOf('watched')).toBeLessThan(VIEWS.indexOf('queue'))
+describe('retired views', () => {
+  it('sends the watched view to the inventory, from a link or from storage', () => {
+    expect(VIEWS).not.toContain('watched')
+    expect(viewFromHash('#watched')).toBe('items')
+    expect(initialView('', { getItem: () => 'watched' })).toBe('items')
   })
 
   it('sends the retired priced view to the inventory, from a link or from storage', () => {
@@ -143,7 +139,7 @@ describe('the watched view', () => {
       let v = null
       return { getItem: () => v, setItem: (_, x) => { v = x } }
     })()
-    saveView('watched', store)
-    expect(initialView('', store)).toBe('watched')
+    saveView('live', store)
+    expect(initialView('', store)).toBe('live')
   })
 })
