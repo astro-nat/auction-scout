@@ -1014,6 +1014,50 @@
         "No water damage or mould smell",
         "Verify no missing plates or pages in technical volumes"
       ]
+    },
+    {
+      "brand": "Leather wallets",
+      "category": "wallet",
+      "tier": 2,
+      "models": [
+        "Bosca",
+        "leather bifold wallet",
+        "leather trifold wallet",
+        "suede wallet"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Bosca trifold (sold 2026)",
+          "low": 15,
+          "high": 15
+        },
+        {
+          "item": "Suede bifold (sold 2026)",
+          "low": 15,
+          "high": 15
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Poshmark",
+      "comp_query_template": "{model}",
+      "ship_class": "poly_mailer",
+      "notes": "2 sales in 2026 made $5.48 (Bosca) and $2.99 (suede) and took about 4 months.",
+      "priority": "medium",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 4.24,
+      "avg_days_to_sell": 127,
+      "_disqualifiers": [
+        "faux",
+        "vegan",
+        "pu leather",
+        "phone case",
+        "iphone"
+      ]
     }
   ],
   "platform_notes": {

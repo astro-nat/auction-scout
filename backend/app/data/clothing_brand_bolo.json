@@ -1631,7 +1631,7 @@
     {
       "brand": "Graphic tees (modern & unsorted)",
       "category": "graphic_tees",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "single stitch tee",
         "tour shirt",
@@ -1833,7 +1833,7 @@
     {
       "brand": "Niche and luxury fragrances",
       "category": "fragrance",
-      "tier": 2,
+      "tier": 1,
       "models": [
         "Creed Aventus",
         "Tom Ford Private Blend",

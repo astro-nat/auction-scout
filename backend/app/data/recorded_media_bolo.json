@@ -83,7 +83,7 @@
     {
       "brand": "Criterion Collection",
       "category": "recorded_media",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "Criterion Collection",
         "Criterion spine",
@@ -175,7 +175,7 @@
     {
       "brand": "Discontinued Disney video",
       "category": "recorded_media",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "Song of the South",
         "Walt Disney Treasures",
@@ -390,6 +390,50 @@
       "ship_class": "medium_box",
       "notes": "Heavy, fragile and mostly worthless except for the handful of titles with exclusive extras. Check the title before the format.",
       "condition_critical": true
+    },
+    {
+      "brand": "Cassette tapes",
+      "category": "cassette",
+      "tier": 2,
+      "models": [
+        "cassette lot",
+        "Christmas cassette"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Single album cassette, low (sold 2026)",
+          "low": 3.5,
+          "high": 3.5
+        },
+        {
+          "item": "Single album cassette, high (sold 2026)",
+          "low": 6,
+          "high": 6
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "Etsy",
+      "platform_secondary": "eBay",
+      "comp_query_template": "{model}",
+      "ship_class": "poly_mailer",
+      "notes": "6 tapes sold for $3.50-$6 each in 2026, about $3.39 profit. Buy in lots only.",
+      "priority": "medium",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 3.39,
+      "avg_days_to_sell": 30,
+      "_disqualifiers": [
+        "cassette deck",
+        "cassette player",
+        "cassette recorder",
+        "video cassette",
+        "videocassette",
+        "boombox",
+        "walkman"
+      ]
     }
   ],
   "platform_notes": {

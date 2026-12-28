@@ -1,0 +1,336 @@
+{
+  "schema_version": "1.0",
+  "domain": "resale_2026",
+  "last_updated": "2026-12-22",
+  "summary": "High-priority categories from 2026 resale results. priority, max_bid_pct, avg_profit_2026 and avg_days_to_sell are reference data; nothing in the app reads them yet. comp_ranges_usd holds the seller's own sale prices.",
+  "field_workflow": [],
+  "skip_list": [],
+  "brands": [
+    {
+      "brand": "Military and flight gear",
+      "category": "military",
+      "tier": 1,
+      "models": [
+        "CWU-1/P",
+        "CWU-27/P",
+        "G-1 flight jacket",
+        "A-2 flight jacket",
+        "flight suit",
+        "flight jacket",
+        "flight helmet"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "USAF CWU-1/P flight suit (sold 2026)",
+          "low": 200,
+          "high": 200
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "poly_mailer",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: USAF CWU-1/P flight suit, $169 profit in 20 days.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "costume",
+        "toddler",
+        "halloween",
+        "simulator",
+        "funko",
+        "model kit"
+      ]
+    },
+    {
+      "brand": "Nakamichi and cassette decks",
+      "category": "vintage_audio",
+      "tier": 1,
+      "models": [
+        "Nakamichi CR-1A",
+        "Nakamichi Dragon",
+        "Nakamichi BX",
+        "Nakamichi RX",
+        "Nakamichi"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Nakamichi CR-1A (sold 2026)",
+          "low": 150,
+          "high": 150
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "medium_box",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: Nakamichi CR-1A, $134 profit in 76 days. Bulky: check size and weight.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "car stereo",
+        "deck of cards",
+        "boombox",
+        "boom box"
+      ]
+    },
+    {
+      "brand": "Chrome Hearts",
+      "category": "luxury",
+      "tier": 1,
+      "models": [
+        "Chrome Hearts case",
+        "Chrome Hearts sunglasses",
+        "Chrome Hearts eyeglass case",
+        "Chrome Hearts ring",
+        "Chrome Hearts pendant"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Chrome Hearts leather sunglass case (sold 2026)",
+          "low": 150,
+          "high": 150
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "small_box",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: leather sunglass case, $76 profit. Heavily counterfeited: authenticate before bidding.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "chrome hearts style",
+        "chrome hearts inspired",
+        "replica"
+      ]
+    },
+    {
+      "brand": "Pressed-steel antique toys",
+      "category": "vintage_toys",
+      "tier": 1,
+      "models": [
+        "Buddy L",
+        "COR COR",
+        "Tonka pressed steel",
+        "Marx pressed steel",
+        "Structo",
+        "Nylint",
+        "Smith-Miller"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "COR COR ride-on coal tender (sold 2026)",
+          "low": 75,
+          "high": 75
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "medium_box",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: COR COR coal tender, $61 profit in 2 days. Bulky: check size and weight.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "wheel rim",
+        "rims",
+        "sink",
+        "door panel"
+      ]
+    },
+    {
+      "brand": "West German and brutalist decor",
+      "category": "vintage_pottery",
+      "tier": 1,
+      "models": [
+        "fat lava",
+        "Scheurich",
+        "West German pottery",
+        "brutalist"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "West Germany bronze brutalist cross (sold 2026)",
+          "low": 50,
+          "high": 50
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "Etsy",
+      "platform_secondary": "eBay",
+      "comp_query_template": "{model}",
+      "ship_class": "small_box",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: West Germany bronze cross, $50 profit in 93 days. Pottery is fragile.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "hummel",
+        "goebel",
+        "camera",
+        "binocular"
+      ]
+    },
+    {
+      "brand": "Andy Warhol collectibles",
+      "category": "vintage_figurine",
+      "tier": 1,
+      "models": [
+        "Warhol plate",
+        "Warhol Block China",
+        "Warhol print"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Warhol Marilyn plate by Block (sold 2026)",
+          "low": 60,
+          "high": 60
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "small_box",
+      "notes": "Profit is the 2026 average for all branded one-offs. Best sale: Marilyn plate by Block, $42 profit in 14 days.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 19,
+      "avg_days_to_sell": null,
+      "_disqualifiers": [
+        "warhol style",
+        "warhol inspired",
+        "in the style of"
+      ]
+    },
+    {
+      "brand": "Designer perfume (new in box)",
+      "category": "fragrance",
+      "tier": 1,
+      "models": [
+        "Chloe Nomade",
+        "Flowerbomb"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Chloe Nomade 2.5 oz (sold 2026)",
+          "low": 50,
+          "high": 50
+        },
+        {
+          "item": "Flowerbomb 3.4 oz (sold 2026)",
+          "low": 45,
+          "high": 45
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "Poshmark",
+      "platform_secondary": "Mercari",
+      "comp_query_template": "{model}",
+      "ship_class": "small_box",
+      "notes": "2 sales in 2026: $35 and $44 profit before item cost, in 2 and 84 days. Skip testers and partial bottles. Liquids need ground shipping.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 40,
+      "avg_days_to_sell": 43,
+      "_disqualifiers": [
+        "tester",
+        "empty bottle",
+        "empty perfume",
+        "sample vial",
+        "partial bottle"
+      ]
+    },
+    {
+      "brand": "Board games (sealed or complete)",
+      "category": "board_games",
+      "tier": 1,
+      "models": [
+        "Scene It",
+        "Trivial Pursuit",
+        "Gloom",
+        "Sagrada",
+        "Pandemic"
+      ],
+      "era_markers": [],
+      "comp_ranges_usd": [
+        {
+          "item": "Harry Potter Scene It, sealed (sold 2026)",
+          "low": 45,
+          "high": 45
+        },
+        {
+          "item": "Sagrada expansion, sealed (sold 2026)",
+          "low": 45,
+          "high": 45
+        }
+      ],
+      "target_buy_usd": {
+        "low": null,
+        "high": null
+      },
+      "platform_primary": "eBay",
+      "platform_secondary": "Etsy",
+      "comp_query_template": "{model}",
+      "ship_class": "small_box",
+      "notes": "Favor sealed: 2 sealed sales averaged $36 profit, 6 others about $8.",
+      "priority": "high",
+      "max_bid_pct": 30,
+      "avg_profit_2026": 12,
+      "avg_days_to_sell": 30,
+      "_disqualifiers": [
+        "video game",
+        "playstation",
+        "xbox",
+        "nintendo",
+        "ps2",
+        "ps3",
+        "ps4",
+        "ps5",
+        "missing pieces"
+      ]
+    }
+  ]
+}

@@ -84,7 +84,7 @@
     {
       "brand": "Pyrex vintage",
       "category": "cookware_parts",
-      "tier": 1,
+      "tier": 2,
       "models": [
         "Cinderella bowl",
         "Cinderella set",
@@ -926,7 +926,7 @@
     {
       "brand": "Marantz / Pioneer / Sansui vintage audio parts",
       "category": "audio_parts",
-      "tier": 3,
+      "tier": 1,
       "models": [
         "Marantz 2230",
         "Marantz 2270",
@@ -1039,7 +1039,7 @@
     {
       "brand": "Whirlpool appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "main control board",
@@ -1124,7 +1124,7 @@
     {
       "brand": "Maytag appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "ice maker",
@@ -1186,7 +1186,7 @@
     {
       "brand": "KitchenAid appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "dishwasher rack",
         "upper rack",
@@ -1246,7 +1246,7 @@
     {
       "brand": "Amana",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "ice maker",
@@ -1297,7 +1297,7 @@
     {
       "brand": "Jenn-Air",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "downdraft motor",
         "downdraft fan",
@@ -1354,7 +1354,7 @@
     {
       "brand": "GE Appliances",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "ice maker",
@@ -1423,7 +1423,7 @@
     {
       "brand": "Frigidaire",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "ice maker",
@@ -1490,7 +1490,7 @@
     {
       "brand": "Bosch appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "dishwasher pump",
         "dishwasher rack",
@@ -1561,7 +1561,7 @@
     {
       "brand": "LG appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "drum bearing",
         "drum spider",
@@ -1631,7 +1631,7 @@
     {
       "brand": "Samsung appliance parts",
       "category": "appliance_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "control board",
         "main pcb",
@@ -1747,7 +1747,7 @@
     {
       "brand": "Small replacement parts",
       "category": "replacement_parts",
-      "tier": 2,
+      "tier": 3,
       "models": [
         "appliance knob",
         "vacuum attachment",

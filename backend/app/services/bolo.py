@@ -73,6 +73,9 @@ DEFAULT_BOLO_PATHS: List[Path] = [
     # die-cast" routes to Hot Wheels collector variants instead of
     # Brembo brakes).
     _DATA_DIR / "pop_culture_collectibles_bolo.json",
+    # 2026 resale priorities load BEFORE clothing so "Chanel No 5 Perfume"
+    # is a perfume, not a designer handbag.
+    _DATA_DIR / "resale_2026_bolo.json",
     _DATA_DIR / "clothing_brand_bolo.json",
     # Vintage electronics loads BEFORE household_parts so "GE Spacemaker"
     # routes to the under-cabinet entry ($144-499 complete with brackets)
@@ -153,7 +156,9 @@ _BOLO_MATCH_CACHE_PATH = _CACHE_DIR / "bolo_match_cache.json"
 #   v7 (2026-10-26): multi-word alias gaps no longer cross a comma,
 #      sentence end, slash or line break; skip phrases for Snap-On
 #      toilet seats, Terry Pendleton cards, palm-tree frames, records.
-_MATCHER_LOGIC_VERSION = "7"
+#   v8 (2026-12-22): "=" aliases match adjacent words only; 2026 resale
+#      priorities added.
+_MATCHER_LOGIC_VERSION = "8"
 # How many writes to absorb before flushing the in-memory cache to
 # disk. Tuned for "scan 14k lots" use case — flushing every 500 misses
 # means ~30 disk writes during a full scan, each ~50ms (negligible
@@ -301,7 +306,53 @@ def _all_alias_hits_are_accessory_context(alias_pat, haystack: str) -> bool:
 
 
 _BRAND_ALIASES: Dict[str, List[str]] = {
-    # JSON header → list of literal phrases to match in the haystack
+    # JSON header → list of literal phrases to match in the haystack.
+    # A leading "=" means the words must sit side by side: without it
+    # "scene it" would match "winter scene painted on it".
+    # --- 2026 resale priorities (resale_2026_bolo.json) -------------------
+    "Military and flight gear": [
+        "=flight suit", "=flight jacket", "=flight helmet", "=pilot helmet",
+        "cwu-1/p", "cwu-27/p", "=military coveralls", "=military uniform",
+        "usaf coveralls", "usaf jacket", "=vietnam era",
+    ],
+    "Nakamichi and cassette decks": [
+        "nakamichi", "=cassette deck", "=cassette tape deck",
+    ],
+    "Chrome Hearts": ["=chrome hearts"],
+    "Pressed-steel antique toys": [
+        "=buddy l", "=cor cor", "=structo", "=nylint", "=smith miller",
+        "tonka pressed steel", "marx pressed steel", "=pressed steel toy",
+        "=pressed steel truck", "=pressed steel car", "=pressed steel train",
+        "toy pressed steel", "truck pressed steel", "train pressed steel",
+    ],
+    "West German and brutalist decor": [
+        "=west german pottery", "west german vase", "west germany vase",
+        "west germany pottery", "west germany bronze", "west germany cross",
+        "=fat lava", "scheurich", "brutalist",
+    ],
+    "Andy Warhol collectibles": [
+        "=andy warhol", "warhol print", "warhol plate",
+    ],
+    "Designer perfume (new in box)": [
+        "=eau de parfum", "=eau de toilette", "=chloe nomade", "flowerbomb",
+        "=designer perfume", "=sealed perfume", "chanel perfume",
+        "dior perfume", "gucci perfume", "ysl perfume", "versace perfume",
+    ],
+    "Board games (sealed or complete)": [
+        "=scene it", "=trivial pursuit", "gloom card game",
+        "=gloom second edition", "sagrada game", "sagrada floodgate",
+        "=pandemic board game", "=sealed board game", "=board game sealed",
+        "=board game new sealed", "=board games sealed",
+    ],
+    "Leather wallets": [
+        "bosca", "=leather wallet", "=leather wallets", "=suede wallet",
+        "=leather bifold wallet", "=leather trifold wallet",
+        "=leather bifold", "=leather trifold",
+    ],
+    "Cassette tapes": [
+        "=cassette tape", "=cassette tapes", "=cassette lot",
+        "=music cassettes", "=audio cassettes", "=lot of cassettes",
+    ],
     # --- Sheet 2 additions ----------------------------------------------
     # Qualified the same way as the earlier blocks. "Erie" is a city,
     # "philosophy" is a school subject and "eames" gets spelled four ways,
@@ -3705,6 +3756,13 @@ def _whole_word_pattern(literal: str, max_gap_words: int = 6) -> re.Pattern:
     # "925 sterling", "s925"). Without this, ".925" tokenized down to a
     # bare "925" and matched every "Retail Value $925.00" line — a
     # vacation-package lot got tagged Sterling silver (BOLO scan 8/4).
+    if literal.startswith("="):
+        words = re.findall(r"\w+", literal)
+        return re.compile(
+            r"(?<![A-Za-z0-9])" + r"\W+".join(map(re.escape, words))
+            + r"(?![A-Za-z0-9])",
+            re.IGNORECASE,
+        )
     _hallmark = re.fullmatch(r"\.\d{3,4}", literal.strip())
     if _hallmark:
         return re.compile(
