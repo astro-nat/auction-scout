@@ -34,7 +34,9 @@ from datetime import datetime, timedelta, timezone
 import anthropic
 import httpx
 from sqlalchemy import and_, or_
+from sqlalchemy import exc as sa_exc
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import exc as orm_exc
 
 from ..database import SessionLocal
 from .. import models, config
@@ -1878,6 +1880,39 @@ def _download_image(url: str | None) -> bytes | None:
 REGRADE_BATCH = int(os.environ.get("REGRADE_BATCH", "100"))
 
 
+def _regrade_one(db: Session, lot: models.Lot) -> bool:
+    """Regrade one lot under the current rules; True when its verdict changed."""
+    e = lot.enrichment
+    if e is None:
+        return False
+    # A full regrade loads every row up front and runs for minutes; read
+    # this one fresh so a value an AI pass or audit changed meanwhile is
+    # the value graded (see refresh.py, same race).
+    db.refresh(e)
+    # Hand-corrected PRICES are protected, but the verdict derived
+    # from them still follows the current ROI target.
+    before = e.roi_status
+    # An identity flag is re-checked under the current rules - text
+    # only, no network - so a fix to the checker reaches lots the AI has
+    # locked. Only lots already flagged: this clears or narrows a flag,
+    # it never raises a new one on a lot that was graded without one.
+    if (getattr(e, "identity_note", None)
+            and "enriched_title" not in set(e.user_overrides or [])):
+        claims = pricing.invented_identifiers(
+            f"{lot.title or ''} {lot.description or ''}", e.enriched_title, bolo_matcher)
+        e.identity_note = ", ".join(claims)[:200] if claims else None
+    # A ship-rule fix reaches old lots too, but only upward: an item the
+    # rules now call HARD (a wheelchair, a 55" plant) is HARD whatever an
+    # older rule or the AI said. A tier you set by hand stands.
+    if (lot.logistics_ease != "HARD"
+            and "logistics_ease" not in set(e.user_overrides or [])
+            and classify_logistics(lot.title or "", lot.category or "",
+                                   lot.description or "") == "HARD"):
+        lot.logistics_ease = "HARD"
+    _apply_roi(lot, e)
+    return e.roi_status != before
+
+
 def _regrade_rows(db: Session, rows: list, job: str | None = None) -> tuple[int, int]:
     """The regrade loop, committing every REGRADE_BATCH rows.
 
@@ -1888,34 +1923,15 @@ def _regrade_rows(db: Session, rows: list, job: str | None = None) -> tuple[int,
     batch_changed = 0
     batch_start = 1
     for i, lot in enumerate(rows, 1):
-        e = lot.enrichment
-        # A full regrade loads every row up front and runs for minutes; read
-        # this one fresh so a value an AI pass or audit changed meanwhile is
-        # the value graded (see refresh.py, same race).
-        db.refresh(e)
-        # Hand-corrected PRICES are protected, but the verdict derived
-        # from them still follows the current ROI target.
-        before = e.roi_status
-        # An identity flag is re-checked under the current rules - text
-        # only, no network - so a fix to the checker reaches lots the AI has
-        # locked. Only lots already flagged: this clears or narrows a flag,
-        # it never raises a new one on a lot that was graded without one.
-        if (getattr(e, "identity_note", None)
-                and "enriched_title" not in set(e.user_overrides or [])):
-            claims = pricing.invented_identifiers(
-                f"{lot.title or ''} {lot.description or ''}", e.enriched_title, bolo_matcher)
-            e.identity_note = ", ".join(claims)[:200] if claims else None
-        # A ship-rule fix reaches old lots too, but only upward: an item the
-        # rules now call HARD (a wheelchair, a 55" plant) is HARD whatever an
-        # older rule or the AI said. A tier you set by hand stands.
-        if (lot.logistics_ease != "HARD"
-                and "logistics_ease" not in set(e.user_overrides or [])
-                and classify_logistics(lot.title or "", lot.category or "",
-                                       lot.description or "") == "HARD"):
-            lot.logistics_ease = "HARD"
-        _apply_roi(lot, e)
-        if e.roi_status != before:
-            batch_changed += 1
+        try:
+            if _regrade_one(db, lot):
+                batch_changed += 1
+        except (orm_exc.ObjectDeletedError, orm_exc.StaleDataError,
+                sa_exc.InvalidRequestError):
+            # The closed-lot flush deleted it mid-run. One missing row used
+            # to abort the whole job ("Instance <Lot> has been deleted") -
+            # the 2026-11-30 regrade changed nothing at all. Skip it.
+            pass
         if i % REGRADE_BATCH == 0 or i == len(rows):
             try:
                 db.commit()
