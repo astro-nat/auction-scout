@@ -654,7 +654,9 @@ def _stone_match(query: str, comp_title: str) -> bool:
 
 # What a piece depicts, or the rare way it was made, is what collectors pay
 # for: a bird necklace is not priced by a bead necklace. If the lot names any
-# of these, a comp must share at least one. Read off the lot's own title, not
+# of these, a comp must share at least one - and the figure outranks the
+# technique: a plain lampwork bead necklace at $12 is not a comp for lampwork
+# birds. Read off the lot's own title, not
 # the search, because the shortened searches are where "bird" gets dropped.
 # Left out on purpose: names that are mostly brands or other things (jaguar,
 # mustang, ram, bat, buck, crane) and flowers, which are on everything.
@@ -692,13 +694,60 @@ def _motifs(title: str) -> list[str]:
             or (m in ("butterfly", "dragonfly") and _MOTIF_RES[m].search(t))]
 
 
+_TECHNIQUES = {"lampwork", "millefiori", "cloisonne", "micromosaic", "scrimshaw"}
+
+
 def _motif_match(title: str, comp_title: str) -> bool:
-    """If the lot is a bird, or lampwork, the comp has to be one or the other."""
+    """If the lot is a bird, the comp has to be one. If it only names a
+    technique, the comp has to share that."""
     want = _motifs(title)
     if not want:
         return True
+    want = [m for m in want if m not in _TECHNIQUES] or want
     comp = _NOT_A_MOTIF_RE.sub(" ", comp_title or "")
     return any(_MOTIF_RES[m].search(comp) for m in want)
+
+
+# An old piece is not priced by a new one. With the decade no longer a match,
+# a 1940s necklace came back at $15.74 off modern lampwork (2026-12-28). A lot
+# described as old needs comps that say they are old too; if both name a
+# decade, within ERA_YEARS of each other, since sellers date things loosely.
+ERA_YEARS = 20
+_OLD_RE = re.compile(
+    r"\b(?:vintage|vtg|vntg|antique|victorian|edwardian|georgian|art\s+(?:deco|nouveau)|"
+    r"mid[\s-]*century|mcm|retro)\b"
+    # "MCM Style", "Victorian-inspired": a look, not an age.
+    r"(?![\s-]*(?:style|styled|inspired|look)\b)", re.IGNORECASE)
+_YEAR_RE = re.compile(r"\b(1[789]\d)\d(?:['\u2019]?s)?\b", re.IGNORECASE)
+_SHORT_DECADE_RE = re.compile(r"(?<![\d.$])['\u2019]?([2-9]0)['\u2019]?s\b", re.IGNORECASE)
+
+
+_MEASURE_RE = re.compile(r"[\d.]+(?:g|gr|grams?|k|kt|ct|ctw|tcw|dwt|oz|mm|cm|in|inch|l|lb|lbs)$",
+                         re.IGNORECASE)
+
+
+def _decades(text: str) -> set[int]:
+    """"1940s-50s" -> {1940, 1950}; "c. 1945" -> {1940}."""
+    t = text or ""
+    return ({int(m.group(1)) * 10 for m in _YEAR_RE.finditer(t)}
+            | {1900 + int(m.group(1)) for m in _SHORT_DECADE_RE.finditer(t)})
+
+
+def _era_match(title: str, comp_title: str) -> bool:
+    """If the lot is described as old, the comp has to be described so too."""
+    named = {int(re.match(r"\d{4}", m.group(0)).group(0)) for m in _DECADE_RE.finditer(title or "")}
+    named = {d for d in named if d < 2000}
+    if not named and not _OLD_RE.search(title or ""):
+        return True
+    # A model number already pins the piece: any Coleman 220J is the right one,
+    # whether or not its seller wrote "vintage". Weights and sizes don't count.
+    if any(not _NOT_A_MODEL_RE.match(c) and not _MEASURE_RE.match(c)
+           for c in _model_codes(title)):
+        return True
+    theirs = _decades(comp_title)
+    if named and theirs:
+        return any(abs(a - b) <= ERA_YEARS for a in named for b in theirs)
+    return bool(theirs or _OLD_RE.search(comp_title or ""))
 
 
 def _quantity_match(query: str, comp_title: str) -> bool:
@@ -1410,6 +1459,7 @@ def active_matches(title: str, query: str, listing_title: str) -> bool:
             and _model_match(title, listing_title)
             and _stone_match(title, listing_title)
             and _motif_match(title, listing_title)
+            and _era_match(title, listing_title)
             and _audience_match(title, listing_title)
             and _promo_match(title, listing_title)
             and funko.comp_fits(title, listing_title)
@@ -1460,6 +1510,7 @@ def lookup_comps(title: str) -> dict:
                  and _model_match(query, c["title"])
                  and _stone_match(query, c["title"])
                  and _motif_match(title, c["title"])
+                 and _era_match(title, c["title"])
                  and _audience_match(title, c["title"])
                  and _promo_match(title, c["title"])
                  and funko.comp_fits(title, c["title"])
