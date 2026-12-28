@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 import anthropic
 import httpx
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy import exc as sa_exc
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.orm import exc as orm_exc
@@ -986,7 +986,8 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
     # Shipping weight: the AI's when it has looked, else the item-type guess,
     # refreshed every grade so a ship-tier change reaches it.
     if getattr(e, "weight_source", None) != "ai":
-        e.weight_lb = weight.estimate(lot.title, lot.logistics_ease)
+        e.weight_lb = weight.estimate(
+            lot.title, lot.logistics_ease, metal.small_piece_grams(lot.title, lot.description))
         e.weight_source = "est" if e.weight_lb is not None else None
     mi = metal.assess(lot.title, lot.description)
     e.metal_label = mi["label"] if mi else None
@@ -1195,6 +1196,7 @@ Identified as: {enriched_title}
 Condition verdict: {verdict}
 Claimed resale value: ${est_resale} — source: {price_source} ({comp_count} comps)
 House estimate: {house_estimate}
+Metal: {metal_note}
 Current bid ${bid}; the app would bid up to ${max_bid}.
 
 Is ${est_resale} a realistic eBay SOLD price for this EXACT item in this
@@ -1343,6 +1345,13 @@ def _audit_plan(lot: models.Lot, e: models.Enrichment, *,
             house_estimate=(f"${float(lot.estimate_low):g}-${float(lot.estimate_high):g} "
                             f"(the auctioneer's own range — promotional, not market data)"
                             if getattr(lot, "estimate_low", None) else "(none given)"),
+            # Without it the auditor worked from old prices - silver at $0.80
+            # a gram, 2.47 g of 10K "worth $1.80" - and marked pieces down to
+            # less than they melt for (2026-12-28).
+            metal_note=(f"{float(e.metal_grams):g}g total, {e.metal_label}, metal worth about "
+                        f"${float(e.melt_value):.0f} at TODAY'S spot price. Use this figure, not "
+                        f"remembered metal prices. It cannot realistically sell for less."
+                        if getattr(e, "melt_value", None) else "(no weight known)"),
             bid=lot.current_bid or 0,
             max_bid=e.max_bid or 0),
     }
@@ -1901,14 +1910,17 @@ def _regrade_one(db: Session, lot: models.Lot) -> bool:
         claims = pricing.invented_identifiers(
             f"{lot.title or ''} {lot.description or ''}", e.enriched_title, bolo_matcher)
         e.identity_note = ", ".join(claims)[:200] if claims else None
-    # A ship-rule fix reaches old lots too, but only upward: an item the
-    # rules now call HARD (a wheelchair, a 55" plant) is HARD whatever an
-    # older rule or the AI said. A tier you set by hand stands.
-    if (lot.logistics_ease != "HARD"
-            and "logistics_ease" not in set(e.user_overrides or [])
-            and classify_logistics(lot.title or "", lot.category or "",
-                                   lot.description or "") == "HARD"):
-        lot.logistics_ease = "HARD"
+    # A ship-rule fix reaches old lots too. An item the rules now call HARD
+    # (a wheelchair, a 55" plant) is HARD whatever the AI said; otherwise the
+    # AI's tier stands. One that only an older rule set also comes down to
+    # EASY when the rules now say so (a sterling thimble), but no further: a
+    # HARD lot isn't made parcel-sized for want of a word the rules know. A
+    # tier you set by hand always stands.
+    marks = set(e.user_overrides or [])
+    if "logistics_ease" not in marks:
+        tier = classify_logistics(lot.title or "", lot.category or "", lot.description or "")
+        if tier == "HARD" or (tier == "EASY" and "logistics_ease_ai" not in marks):
+            lot.logistics_ease = tier
     _apply_roi(lot, e)
     return e.roi_status != before
 
@@ -2283,6 +2295,35 @@ def _settle_audit(db: Session, plan: dict, result: dict | None) -> None:
     _share_quietly(db, lot, e)
 
 
+def _inspect_priced(db: Session, job_id: str, lot_db_ids: list[int]) -> int:
+    """The second half of "Price and inspect": AI for every lot this run
+    left with a value. Returns how many were queued.
+
+    The job's row is locked while they are queued. A Stop pressed at this
+    moment either got here first, and nothing is queued, or waits for the
+    commit and then finds the lots to take off (routers/enrichment.stop_run)."""
+    from ..services import ai_queue
+    from ..services.spend_scope import _worth_pricing
+    row = (db.query(models.Job).filter(models.Job.id == job_id)
+             .populate_existing().with_for_update().first())
+    if row is None or row.cancelled:
+        db.rollback()
+        return 0
+    priced = {r[0] for r in
+              db.query(models.Lot.id).join(models.Enrichment)
+                .filter(models.Lot.id.in_(lot_db_ids), _worth_pricing(),
+                        models.Enrichment.est_resale.isnot(None), ~ai_done_sql(),
+                        # Still winnable at a profit. The page's filters hide
+                        # the rest, so nobody would have pressed inspect on
+                        # them: 95 of 118 lots at one jewelry sale.
+                        models.Enrichment.max_bid > 0,
+                        models.Enrichment.max_bid >= func.coalesce(
+                            models.Lot.next_bid, models.Lot.current_bid, 0))}
+    queued, _ = ai_queue.queue(db, [i for i in lot_db_ids if i in priced])
+    db.commit()
+    return len(queued)
+
+
 def run_reprice(lot_db_ids: list[int], resume_job_id: str | None = None) -> None:
     """Recompute comps + ROI for already-enriched lots, reusing the AI title
     and verdict we already paid for.
@@ -2431,6 +2472,9 @@ def run_reprice(lot_db_ids: list[int], resume_job_id: str | None = None) -> None
             db.commit()
             pending_audits = [(a, pool.submit(_audit_call, a)) for a in audits]
         settle_pending()
+        if ((jobs.get(job) or {}).get("payload") or {}).get("then_inspect"):
+            n = _inspect_priced(db, job, lot_db_ids)
+            print(f"Reprice queued {n} lots for AI inspection")
     finally:
         pool.shutdown(wait=True)
         jobs.finish(job)

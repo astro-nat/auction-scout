@@ -189,6 +189,8 @@ class AuctionOut(BaseModel):
     lots_inspected: int = 0
     lots_hard_pending: int = 0   # HARD-to-ship lots still awaiting enrichment
     lots_unpriced: int = 0       # no value yet - what its comps button would look up
+    lots_open: int = 0           # open lots, and how many have a value:
+    lots_priced: int = 0         # "Priced 80 of 118" (services/auction_progress)
     # Set on a Vinted scan only: how much of the result set was actually read.
     # complete=False means nothing was closed out, because a lot missing from
     # a truncated window has not been shown to be sold.
@@ -211,6 +213,18 @@ class LotIdsRequest(BaseModel):
     catalogue at a time, because that is the shape of HiBid's API) - the
     endpoint says so in what it returns rather than pretending otherwise."""
     lot_ids: list[str]
+
+
+class PriceAndInspectRequest(BaseModel):
+    """An auction's open lots, in the page's order."""
+    lot_ids: list[str]
+
+
+class StopRunRequest(BaseModel):
+    """Which run to stop: a job, some lots, or everything at one auction."""
+    job_id: Optional[str] = None
+    lot_ids: list[str] = []
+    auction_id: Optional[int] = None
 
 
 class RepriceRequest(BaseModel):

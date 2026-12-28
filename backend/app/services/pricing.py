@@ -371,6 +371,9 @@ _SPECIFIC_RE = re.compile(
 def clean_title(title: str) -> str:
     """Strip auction-listing noise so the title works as a marketplace query."""
     t = title or ""
+    # A house that types "Sterlign" gets comps for plated pieces: eBay's
+    # sterling listings don't carry the typo (2026-12-28).
+    t = re.sub(r"\bsterl(?:ign|in|lng)\b", "Sterling", t, flags=re.I)
     t = re.sub(r"\$\d+(\.\d+)?", " ", t)                      # retail-value hints poison search
     t = re.sub(r"\b(retail( value)?|msrp|est(imated)? (value|worth))\b", " ", t, flags=re.I)
     t = re.sub(r"^qty[-: ]*\d+\s*", "", t, flags=re.I)

@@ -179,8 +179,12 @@ def _attach_stats(db: Session, auctions: list) -> list:
     starred = favorites.ids(db)
     from ..services import calibration
     house_ratios = calibration.ratios(db)
+    from ..services import auction_progress
+    progress = auction_progress.counts(db)
     for a in auctions:
         a.gold_count, a.gold_profit = gold.get(a.id, (0, 0))
+        at = progress.get(a.id)
+        a.lots_open, a.lots_priced = (at["open"], at["priced"]) if at else (0, 0)
         (a.lots_imported, a.lots_enriched, a.lots_pending,
          a.lots_failed, a.lots_inspected,
          a.lots_hard_pending, a.lots_unpriced) = stats.get(a.id, (0, 0, 0, 0, 0, 0, 0))

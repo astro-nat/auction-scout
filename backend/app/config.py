@@ -168,7 +168,11 @@ VEHICLE_TOY_GUARD = (
 # "QuartzGold", "pen" inside "expensive", "ink" inside "drink").
 MAILBOX_WINNERS = (
     r"\b(jewelry|watch(es)?|camera|cards?|games?|gold|silver|nintendo|apple|ink"
-    r"|pens?|coins?|currency|stamps?|numismatic)\b"
+    r"|pens?|coins?|currency|stamps?|numismatic"
+    # Jewelry by name, not only by category: a sterling brooch was costed as
+    # an ordinary parcel while the sterling silver ring beside it was not.
+    r"|sterl(?:ing|ign)|brooch(?:es)?|necklaces?|bracelets?|bangles?|earrings?"
+    r"|pendants?(?!\s+(?:light|lamp|chandelier|fixture)))\b"
 )
 
 # Clothing/apparel: soft, foldable, light — always cheap to ship regardless

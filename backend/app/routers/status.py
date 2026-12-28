@@ -95,7 +95,10 @@ def _build_status(db: Session) -> dict:
     # like they're about to start. Saying so is the difference between
     # "still going" and "nothing is running this".
     workers = jobs.live_workers()
-    return {"jobs": jobs.active(), "enrichment": enrichment,
+    active = jobs.active()
+    from ..services import auction_progress
+    return {"jobs": active, "enrichment": enrichment,
+            "auctions": auction_progress.running(db, active),
             "workers": {"live": len(workers), "ids": [w["id"] for w in workers]},
             # The last few SoldComps replies. A 200 with zero items logs
             # nothing, so this is the only place an "empty outage" shows.

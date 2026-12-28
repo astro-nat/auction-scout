@@ -44,13 +44,19 @@ _NOT_SOLID_RE = re.compile(
 _KARAT_RE = re.compile(r"\b(8|9|10|12|14|18|20|21|22|24)\s*(?:k|kt|karat)\b", re.IGNORECASE)
 _SILVER = [
     (re.compile(r"\b(?:999|\.999)\s*(?:fine\s*)?silver\b|\bfine\s+silver\b", re.I), 0.999),
-    (re.compile(r"\bsterling\b|\b\.?925\b|\bs925\b", re.I), 0.925),
+    # "Sterlign" too: one house misspells it on 6 lots in 118, and those read
+    # as no metal at all (Special Christmas Jewelry, 2026-12-28).
+    (re.compile(r"\bsterl(?:ing|ign|in|lng)\b|\b\.?925\b|\bs925\b", re.I), 0.925),
+    (re.compile(r"\b\.?950\s+(?:\w+\s+)?silver\b", re.I), 0.950),
     (re.compile(r"\bcoin\s+silver\b|\b\.?900\s+silver\b", re.I), 0.900),
     (re.compile(r"\b\.?800\s+silver\b", re.I), 0.800),
 ]
 _GRAMS_RES = [
     # "4.42 grams", "15.7g"
-    re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:g|gr|grams?|gms?)\b", re.IGNORECASE),
+    # "26.04 total grams", "12+ total grams" - which else read the ring size.
+    re.compile(r"\b(\d+(?:\.\d+)?)(?:\+?\s*total\s+|\s*)(?:g|gr|grams?|gms?)\b", re.IGNORECASE),
+    # "total grams23.25"
+    re.compile(r"\bgrams?(\d+(?:\.\d+)?)", re.IGNORECASE),
     # "total grams are 4.42", "total grams including 925 are 30.90",
     # "Grams: 2.7" - the number the sentence says the grams ARE.
     re.compile(r"\bgrams?\b[^.\d]{0,40}?(?:\d+\s+)?(?:are|is|=|:|of)\s*(\d+(?:\.\d+)?)",
@@ -65,7 +71,7 @@ _DWT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*dwt\b", re.IGNORECASE)
 _STONE_RE = re.compile(
     r"\b(with\s+stones?|diamonds?|pearls?|jade|emeralds?|rub(?:y|ies)|sapphires?|opals?|"
     r"turquoise|garnets?|amethysts?|topaz|onyx|coral|cameo|tiger'?s?\s*eye|crystals?|"
-    r"stones?|gems?|lapis|agate|jasper|amber|malachite|moonstone|quartz|tourmalines?|"
+    r"stones?|gem(?:stone)?s?|lapis|larimar|sodalite|agate|jasper|amber|malachite|moonstone|quartz|tourmalines?|"
     r"citrines?|peridots?|aquamarines?|tanzanites?|spinels?|morganites?|iolites?|"
     r"carnelian|rhodonite|chrysoprase|labradorite|obsidian|shell|mother\s+of\s+pearl)\b",
     re.IGNORECASE)
@@ -86,6 +92,10 @@ _HEAVY_STONE_RE = re.compile(
     r"\b(quartz|topaz|jasper|lapis|turquoise|amethysts?|jade|coral|pearls?|opals?|onyx|"
     r"agate|malachite|amber|citrine|garnets?|tourmalines?|aquamarine|peridot|carnelian|"
     r"rhodonite|labradorite|shell)\b", re.IGNORECASE)
+# A carved jade or a pearl hanging from a gold mount: the stone is most of the
+# weight. A 1.67 g jade pendant read as $101 of 18K when the gold is a bail.
+_STONE_DROP_RE = re.compile(r"\b(jade|pearls?|coral|cameo|amber)\b", re.IGNORECASE)
+_DROP_RE = re.compile(r"\b(pendant|earrings?|charm)\b", re.IGNORECASE)
 _STRAND_RE = re.compile(r"\b(necklace|strand|choker|lariat)\b", re.IGNORECASE)
 # A watch weighs its movement and crystal too; the case and band are the
 # metal. A 61 g 14K watch read as 61 g of gold (2026-11-30).
@@ -120,6 +130,8 @@ def _metal_share(title: str, text: str) -> float | None:
         return None                     # strung stone beads: mostly stone
     if _HEAVY_STONE_RE.search(title) and _STRAND_RE.search(title):
         return None                     # a stone necklace with metal parts
+    if _STONE_DROP_RE.search(title) and _DROP_RE.search(title):
+        return None                     # a stone or pearl with a small mount
     share = STONE_METAL_SHARE if stones else 1.0
     if _WATCH_RE.search(title):
         share = min(share, WATCH_METAL_SHARE)
@@ -156,6 +168,20 @@ def assess(title: str | None, description: str | None) -> dict | None:
         metal_grams = round(grams * share, 2)
     return {"metal": metal, "purity": purity, "label": label,
             "grams": grams, "metal_grams": metal_grams}
+
+
+# Heavier than this and "grams" may be a flatware chest or a bar.
+SMALL_PIECE_GRAMS = 500
+
+
+def small_piece_grams(title: str | None, description: str | None) -> float | None:
+    """The stated weight of a small precious-metal piece, or None. A listing
+    that says "grams are 5.25" settles how big a thimble is: guessed from its
+    name it was 5 lb and too big for the mailer, and a lipstick case was
+    furniture, so neither could ever be a gold mine."""
+    mi = assess(title, description)
+    g = mi["grams"] if mi else None
+    return g if g and g <= SMALL_PIECE_GRAMS else None
 
 
 # --- spot prices ------------------------------------------------------------

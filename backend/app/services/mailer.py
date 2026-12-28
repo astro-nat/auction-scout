@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-from . import hibid, weight
+from . import hibid, metal, weight
 
 DEFAULT_SIZE = (14.5, 20.0)
 SETTINGS_KEY = "mailer_size"
@@ -30,7 +30,7 @@ _ALWAYS_FITS_RE = re.compile(
     r"sweatshirt|jackets?|coats?|vest|dress(?:es)?|gowns?|skirts?|jeans|pants|"
     r"shorts|leggings|pajamas|scarf|scarves|hat|cap|beanie|gloves|socks|"
     r"shoes|boots|sneakers|sandals|heels|loafers|slippers|"
-    r"necklace|bracelet|earrings?|ring|brooch|pin|pinback|charm|pendant|"
+    r"necklace|bracelet|bangles?|earrings?|ring|brooch|pins?|pinback|charm|pendant|thimble|"
     r"jewelry|watch|coins?|tokens?|medals?|patch(?:es)?|stamps?|postcards?|"
     r"(?:trading |baseball |football |sports )?cards?|comics?|magazines?|"
     r"\bcds?\b|\bdvds?\b|blu-?ray|vhs|vinyl|\blps?\b|record|"
@@ -121,7 +121,7 @@ def _sure(title: str | None, description: str | None, logistics_ease: str | None
     sqft = _title_sqft(t)
     if sqft is not None and sqft >= FOLD_LIMIT_SQFT:
         return False
-    if _ALWAYS_FITS_RE.search(t):
+    if _ALWAYS_FITS_RE.search(t) or metal.small_piece_grams(t, description):
         return True
     # After the soft goods: a 36" necklace or a 40" belt coils into a mailer;
     # an 85" sun top or a 65" TV doesn't.
@@ -165,7 +165,8 @@ def wont_be_gold(title: str | None, description: str | None, logistics_ease: str
     from . import gold_rules
     rules = gold_rules.current()
     size = size or current_size()
-    lb = weight.by_item_type(title)
+    lb = (weight.estimate(title, None, metal.small_piece_grams(title, description))
+          or weight.by_item_type(title))
     if rules["weight"] and lb is not None and lb > rules["max_weight_lb"]:
         return f"about {lb:g} lb - over your {rules['max_weight_lb']:g} lb limit"
     if not rules["mailer"]:

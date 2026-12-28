@@ -7,54 +7,10 @@ from .. import models, schemas
 from ..database import get_db
 from ..services import jobs
 from ..workers.enrich import _apply_roi, ai_done, ai_done_sql
-from ..services import closing_order, open_state
+from ..services import ai_queue, closing_order, open_state
+from ..services.spend_scope import _can_be_gold, _not_hidden, _worth_pricing  # noqa: F401
 
 router = APIRouter(prefix="/lots", tags=["enrichment"])
-
-
-def _not_hidden():
-    """Lots the user hide-dismissed never earn another cent or comp lookup —
-    every bulk path filters on this. Unhiding puts a lot back in scope."""
-    return or_(models.Lot.hidden.is_(False), models.Lot.hidden.is_(None))
-
-
-def _not_dismissed_auction():
-    """Lots of a sale the user dismissed. Hiding an auction takes its lots
-    out of the views; it has to take them out of the spending too."""
-    return models.Lot.auction.has(
-        or_(models.Auction.hidden.is_(False), models.Auction.hidden.is_(None)))
-
-
-def _worth_pricing():
-    """What every bulk pricing path may spend on: not hidden by the user,
-    not in an auction the user dismissed, not a pickup-only lot in an
-    auction outside the scan radius, and not a lot whose own closing time
-    has passed - nothing there can be bought."""
-    return and_(_not_hidden(),
-                _not_dismissed_auction(),
-                or_(models.Lot.unreachable_pickup.is_(False),
-                    models.Lot.unreachable_pickup.is_(None)),
-                or_(models.Lot.closes_at.is_(None),
-                    models.Lot.closes_at >= datetime.now()))
-
-
-def _can_be_gold(db: Session, lot_db_ids: list[int]) -> tuple[list[int], int]:
-    """The lots worth pricing, in the order given, and how many were left
-    out because they are SURE to fail the mailer or 10 lb rule - a sofa can
-    never be a gold mine, so its comp lookup and AI check buy nothing (the
-    user's call, 2026-11-10). Bulk paths only: pricing one lot by hand is a
-    deliberate choice and goes through."""
-    from ..services import mailer
-    if not lot_db_ids:
-        return [], 0
-    size = mailer.current_size()
-    rows = (db.query(models.Lot.id, models.Lot.title, models.Lot.description,
-                     models.Lot.logistics_ease)
-              .filter(models.Lot.id.in_(lot_db_ids)).all())
-    blocked = {r.id for r in rows
-               if mailer.wont_be_gold(r.title, r.description, r.logistics_ease, size)}
-    keep = [i for i in lot_db_ids if i not in blocked]
-    return keep, len(lot_db_ids) - len(keep)
 
 
 def _refuse_if_locked(lot: models.Lot) -> None:
@@ -123,34 +79,87 @@ def enrich_batch(payload: schemas.EnrichBatchRequest, db: Session = Depends(get_
     loop lazy-loaded each enrichment (two queries a lot), so queueing an
     800-lot "Enrich all" took long enough to read as the button doing
     nothing at all."""
-    rows = (
-        db.query(models.Lot.lot_id, models.Enrichment.id)
-        .join(models.Enrichment, models.Enrichment.lot_id == models.Lot.id)
-        .filter(models.Lot.lot_id.in_(payload.lot_ids),
-                models.Enrichment.status.in_(["pending", "failed"]))
-        .all()
-    )
-    by_lot = {lot_id: enrichment_id for lot_id, enrichment_id in rows}
-    db_ids = dict(db.query(models.Lot.lot_id, models.Lot.id)
-                    .filter(models.Lot.lot_id.in_(list(by_lot))).all())
-    keep, skipped = _can_be_gold(db, [db_ids[i] for i in by_lot if i in db_ids])
-    kept = set(keep)
-    by_lot = {k: v for k, v in by_lot.items() if db_ids.get(k) in kept}
-    queued_at = datetime.now(timezone.utc)
-    # Soonest-closing first (services/closing_order), or exactly as sent when
-    # the page asks to keep its own order. queue_rank carries it, because the
-    # picking happens in another process.
-    given = [i for i in payload.lot_ids if i in by_lot]
-    ordered = given if payload.in_page_order else closing_order.by_lot_id(db, given)
-    mappings = [
-        {"id": by_lot[lot_id], "status": "queued", "queued_task": "enrich",
-         "queued_at": queued_at, "queue_rank": rank, "claimed_at": None}
-        for rank, lot_id in enumerate(ordered)
-    ]
-    if mappings:
-        db.bulk_update_mappings(models.Enrichment, mappings)
+    ids = _db_ids(db, payload.lot_ids)
+    if not payload.in_page_order:
+        ids = closing_order.by_db_id(db, ids)
+    queued, skipped = ai_queue.queue(db, ids)
+    db.commit()
+    return {"queued": len(queued), "skipped_wont_be_gold": skipped}
+
+
+def _db_ids(db: Session, lot_ids: list[str]) -> list[int]:
+    """Database ids for the page's lot ids, in the order given."""
+    ids = dict(db.query(models.Lot.lot_id, models.Lot.id)
+                 .filter(models.Lot.lot_id.in_(lot_ids)).all())
+    return [ids[i] for i in dict.fromkeys(lot_ids) if i in ids]
+
+
+@router.post("/price-and-inspect", status_code=202)
+def price_and_inspect(payload: schemas.PriceAndInspectRequest, db: Session = Depends(get_db)):
+    """One press for a whole auction: look up sold comps for the lots with
+    no value, then AI-inspect everything that has one.
+
+    The lots priced already go to the AI queue now. The rest are inspected
+    by the re-price job itself when it ends (workers/enrich._inspect_priced),
+    so the second step happens with the tab closed and survives a deploy.
+
+    What each lot needs is decided here, not by the page: its rows can be
+    minutes old, and a lot priced since must not be looked up again."""
+    ids = _db_ids(db, payload.lot_ids)
+    rows = (db.query(models.Lot.id, models.Enrichment.est_resale)
+              .join(models.Enrichment)
+              .filter(models.Lot.id.in_(ids), _worth_pricing(), ~ai_done_sql(),
+                      models.Enrichment.status != "queued").all())
+    value = dict(rows)
+    ordered = [i for i in ids if i in value]
+    to_price, skipped = _can_be_gold(db, [i for i in ordered if value[i] is None])
+    queued, skipped_ai = ai_queue.queue(db, [i for i in ordered if value[i] is not None])
+    db.commit()
+    job_id = None
+    if to_price:
+        job_id = jobs.enqueue(
+            "reprice", "Pricing lots, then AI-inspecting them", total=len(to_price),
+            payload={"lot_ids": to_price, "then_inspect": True,
+                     "auctions": _auctions_of(db, to_price)})
+    return {"pricing": len(to_price), "inspecting": len(queued), "job_id": job_id,
+            "skipped_wont_be_gold": skipped + skipped_ai}
+
+
+def _auctions_of(db: Session, lot_db_ids: list[int]) -> list[int]:
+    """Whose lots a job covers, so each auction's header can show its own
+    progress (services/auction_progress)."""
+    return sorted(r[0] for r in db.query(models.Lot.auction_id)
+                  .filter(models.Lot.id.in_(lot_db_ids),
+                          models.Lot.auction_id.isnot(None)).distinct())
+
+
+@router.post("/stop-run")
+def stop_run(payload: schemas.StopRunRequest, db: Session = Depends(get_db)):
+    """Stop one run and leave everything else in the queue alone. Finished
+    work is kept, and a lot being worked right now finishes: stopping it
+    halfway would pay for the AI call and save nothing.
+
+    The job goes first. It queues its inspections while holding its own row
+    (see _inspect_priced), so by the time the lots are taken off the queue
+    here, either they are already on it or they never will be."""
+    stopped = 0
+    if payload.auction_id is not None:
+        # Only a job that is this auction's alone. One covering several is
+        # stopped from the status bar, where it says so.
+        for j in jobs.active():
+            if j.get("auctions") == [payload.auction_id] and not j["cancelled"]:
+                stopped += bool(jobs.cancel(j["id"]))
+    if payload.job_id:
+        stopped += bool(jobs.cancel(payload.job_id))
+    lots = 0
+    if payload.auction_id is not None or payload.lot_ids:
+        scope = db.query(models.Lot.id)
+        scope = (scope.filter(models.Lot.auction_id == payload.auction_id)
+                 if payload.auction_id is not None
+                 else scope.filter(models.Lot.lot_id.in_(payload.lot_ids)))
+        lots = ai_queue.unqueue(db, scope)
         db.commit()
-    return {"queued": len(mappings), "skipped_wont_be_gold": skipped}
+    return {"jobs_stopped": stopped, "lots_unqueued": lots}
 
 
 @router.post("/reprice", status_code=202)
@@ -235,9 +244,10 @@ def reprice(auction_id: int | None = None, weak_only: bool = False,
     # itself, in order, so this just waits its turn.
     # Purge BEFORE enqueueing, so the worker never sees the stale empties.
     purged = pricing.purge_empty_sold_cache() if weak_only else 0
-    jobs.enqueue("reprice", "Re-pricing lots with current comp rules",
-                 total=len(lot_ids), payload={"lot_ids": lot_ids})
-    return {"repricing": len(lot_ids), "cache_purged": purged,
+    job_id = jobs.enqueue("reprice", "Re-pricing lots with current comp rules",
+                          total=len(lot_ids),
+                          payload={"lot_ids": lot_ids, "auctions": _auctions_of(db, lot_ids)})
+    return {"repricing": len(lot_ids), "cache_purged": purged, "job_id": job_id,
             "skipped_wont_be_gold": skipped}
 
 

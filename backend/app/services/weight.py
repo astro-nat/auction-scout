@@ -55,7 +55,7 @@ _ITEMS = [
     (r"books?\b", 1.5), (r"vinyl|record|\blps?\b", 0.6), (r"\bdvds?\b|\bcds?\b|blu-?ray|vhs", 0.4),
     (r"figurine|statue", 1.5), (r"crystal", 0.5),
     (r"trading cards?|\bcards?\b", 0.3),
-    (r"necklace|bracelet|earrings?|\bring\b|brooch|\bpin\b|pinback|charm|pendant", 0.2),
+    (r"necklace|bracelet|bangles?|earrings?|\bring\b|brooch|\bpins?\b|thimble|pinback|charm|pendant", 0.2),
     (r"watch\b", 0.4), (r"coin|token|medal", 0.2),
 ]
 _ITEMS_RE = [(re.compile(p), lb) for p, lb in _ITEMS]
@@ -91,8 +91,13 @@ def by_item_type(title: str | None) -> float | None:
     return None
 
 
-def estimate(title: str | None, logistics_ease: str | None = None) -> float | None:
-    """Rough shipping weight in pounds, or None when there's nothing to go on."""
+def estimate(title: str | None, logistics_ease: str | None = None,
+             grams: float | None = None) -> float | None:
+    """Rough shipping weight in pounds, or None when there's nothing to go on.
+    `grams` is the weight a jewelry listing states (metal.small_piece_grams);
+    it beats any guess from the name."""
+    if grams:
+        return round(max(0.2, grams / 453.6 + 0.1), 1)
     lb = by_item_type(title)
     if lb is not None:
         return lb

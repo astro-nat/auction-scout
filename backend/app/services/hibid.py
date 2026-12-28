@@ -28,6 +28,7 @@ from typing import Any, Optional
 import httpx
 
 from .. import config
+from . import metal
 
 logger = logging.getLogger(__name__)
 
@@ -459,6 +460,8 @@ def is_bulky(description: str | None, title: str = "") -> bool:
 def _logistics_ease(title: str, category: str, description: str) -> str:
     if _PICKUP_ONLY_RE.search(description or ""):
         return "HARD"
+    if metal.small_piece_grams(title, description):
+        return "EASY"       # its weight in grams is printed: "Lipstick Case" is no cabinet
     if _BULKY_ITEMS_RE.search(title or ""):
         return "HARD"
     hay = f"{title} {category or ''}"

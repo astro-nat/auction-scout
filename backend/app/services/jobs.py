@@ -558,10 +558,13 @@ def cancel(job_id: str) -> bool:
     restart — a second Cancel click clears it on the spot."""
     db = SessionLocal()
     try:
-        job = db.query(models.Job).filter(models.Job.id == job_id).first()
+        job = (db.query(models.Job).filter(models.Job.id == job_id)
+                 .with_for_update().first())
         if not job:
             return False
-        if job.cancelled:
+        # Nobody has started a pending job, so there is no worker to wait
+        # for: it would sit there reading "Stopping" until the reaper came.
+        if job.cancelled or job.state == "pending":
             db.delete(job)
             db.commit()
             return True
@@ -606,6 +609,8 @@ def _as_dict(job: "models.Job", with_payload: bool = False) -> dict:
         "id": job.id, "kind": job.kind, "label": job.label,
         "current": job.current or 0, "total": job.total, "detail": job.detail,
         "cancelled": job.cancelled,
+        # Whose lots it covers, where the job knows (services/auction_progress).
+        "auctions": (job.payload or {}).get("auctions"),
     }
     if with_payload:
         out["payload"] = job.payload
