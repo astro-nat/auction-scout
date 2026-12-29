@@ -158,7 +158,18 @@ _BOLO_MATCH_CACHE_PATH = _CACHE_DIR / "bolo_match_cache.json"
 #      toilet seats, Terry Pendleton cards, palm-tree frames, records.
 #   v8 (2026-12-22): "=" aliases match adjacent words only; 2026 resale
 #      priorities added.
-_MATCHER_LOGIC_VERSION = "8"
+#   v9 (2026-12-29): a brand word with no model must be in the item's own
+#      title (or its "Title:" line). "Accordion-fold design" in a
+#      description made a car sun shade a musical instrument.
+_MATCHER_LOGIC_VERSION = "9"
+# Some houses cut the lot title short and repeat it in full on a "Title:"
+# line that opens the description. That line is title, not prose.
+_FULL_TITLE_RE = re.compile(
+    r"^\s*title:\s*(.+?)(?=\s*(?:\n|\b(?:condition|description|missing parts|"
+    r"damaged|estimated retail (?:price|value)):)|$)", re.I | re.S)
+# A purity stamp is often only in the description ("Marked 925"), and it
+# describes the piece itself, so metals may still match there.
+_DESCRIPTION_OK_CATEGORIES = {"precious_metal"}
 # How many writes to absorb before flushing the in-memory cache to
 # disk. Tuned for "scan 14k lots" use case — flushing every 500 misses
 # means ~30 disk writes during a full scan, each ~50ms (negligible
@@ -4342,22 +4353,28 @@ class BoloMatcher:
         if not haystack:
             return None
 
+        own_title = title or description or ""
+        full = _FULL_TITLE_RE.match(description or "")
+        if full:
+            own_title += " " + full.group(1)
+        own_title = own_title.lower()
+
         # ---- Fast path: persistent match cache ----
         cache = self._get_match_cache()
-        cache_key = self._haystack_key(haystack) if cache is not None else None
+        cache_key = self._haystack_key(f"{own_title}\x1f{haystack}") if cache is not None else None
         if cache is not None and cache_key is not None:
             cached = cache.get(cache_key, _CACHE_SENTINEL)
             if cached is not _CACHE_SENTINEL:
                 return cached  # may be None (negative cache) or a dict
 
         # Cold path: run the actual matching and write the result back.
-        result = self._match_uncached(haystack)
+        result = self._match_uncached(haystack, own_title)
         if cache is not None and cache_key is not None:
             cache[cache_key] = result
             self._maybe_flush_cache()
         return result
 
-    def _match_uncached(self, haystack: str) -> Optional[Dict[str, Any]]:
+    def _match_uncached(self, haystack: str, own_title: str) -> Optional[Dict[str, Any]]:
         """The actual matching logic — see public `match()` for cache wrapper.
 
         Match rules:
@@ -4366,6 +4383,9 @@ class BoloMatcher:
           (b) An alias pattern hits with no model — returns the brand
               with matched_model = None. Still useful (the user may
               want to see "any Patagonia" hits) but lower confidence.
+              Only when the alias is in `own_title`: descriptions are
+              full of brand words that are not the item ("snaps on",
+              "accordion-fold", "compatible with").
           (c) Skip-list dominates: if a skip entry hits and no brand
               alias hits, the haystack is treated as non-matching even
               if a model token coincidentally appears.
@@ -4453,6 +4473,9 @@ class BoloMatcher:
                 # Alias-only apparel matches are rejected on media lots;
                 # strong matches above already returned and are unaffected.
                 if fallback_alias_only is None:
+                    if ((_meta.get("category") or "") not in _DESCRIPTION_OK_CATEGORIES
+                            and not alias_pat.search(own_title)):
+                        continue
                     if (_has_media_context
                             and (_meta.get("category") or "")
                             in _MEDIA_GUARDED_CATEGORIES):

@@ -740,8 +740,16 @@ def apply_bolo_match(e: models.Enrichment, title: str, description: str,
     writes the same values back.
     """
     match = bolo_matcher.match(title or "", description or "")
-    if not match or "bolo_brand" in protected:
+    if "bolo_brand" in protected:
         return bool(match)
+    if not match:
+        # A tag from an older rule must not outlive it.
+        if e.bolo_brand:
+            e.bolo_brand = e.bolo_category = e.bolo_confidence = None
+            e.matched_model = e.target_buy_price = e.ship_class = None
+            if "bolo_tier" not in protected:
+                e.bolo_tier = None
+        return False
     e.bolo_brand = match["brand"]
     e.bolo_category = match["category"]
     if "bolo_tier" not in protected:
@@ -753,6 +761,9 @@ def apply_bolo_match(e: models.Enrichment, title: str, description: str,
     # Broader than the BOLO file's own flag (tier-3 only): ANY luxury or
     # sneaker match needs authentication before its comps mean anything —
     # a $45 "Hublot" is a replica until proven otherwise.
+    # A regrade passes auth_required as protected: an AI pass may have set it.
+    if "auth_required" in protected:
+        return True
     e.auth_required = bool(
         match.get("auth_required")
         or match.get("category") in {
@@ -1910,6 +1921,12 @@ def _regrade_one(db: Session, lot: models.Lot) -> bool:
         claims = pricing.invented_identifiers(
             f"{lot.title or ''} {lot.description or ''}", e.enriched_title, bolo_matcher)
         e.identity_note = ", ".join(claims)[:200] if claims else None
+    # A tag from an older BOLO rule is re-checked too, so a fixed false match
+    # comes off lots already on file. Like the identity flag, only lots that
+    # carry a tag: this corrects or clears one, it never adds one.
+    if getattr(e, "bolo_brand", None):
+        apply_bolo_match(e, lot.title or "", lot.description or "",
+                         set(e.user_overrides or []) | {"auth_required"})
     # A ship-rule fix reaches old lots too. An item the rules now call HARD
     # (a wheelchair, a 55" plant) is HARD whatever the AI said; otherwise the
     # AI's tier stands. One that only an older rule set also comes down to
