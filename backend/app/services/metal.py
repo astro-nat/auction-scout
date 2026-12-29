@@ -60,18 +60,22 @@ _SILVER = [
     (re.compile(r"\bcoin\s+silver\b|\b\.?900\s+silver\b", re.I), 0.900),
     (re.compile(r"\b\.?800\s+silver\b", re.I), 0.800),
 ]
+# ".8g" is under a gram: read as 8, it put $531 of gold in a $126 charm
+# (HiBid 805930, 2026-12-29). After a word, "wide.8g" could be either: skipped.
+_LONE_NUM = r"((?<!\w)(?<!\d\.)\.\d+|(?<!\d)\d+\.\d+|(?<![\w.])\d+)"
+_NUM = r"(\d+(?:\.\d+)?|\.\d+)"
 _GRAMS_RES = [
     # "4.42 grams", "15.7g"
     # "26.04 total grams", "12+ total grams" - which else read the ring size.
-    re.compile(r"\b(\d+(?:\.\d+)?)(?:\+?\s*total\s+|\s*)(?:g|gr|grams?|gms?)\b", re.IGNORECASE),
+    re.compile(_LONE_NUM + r"(?:\+?\s*total\s+|\s*)(?:g|gr|grams?|gms?)\b", re.IGNORECASE),
     # "total grams23.25"
-    re.compile(r"\bgrams?(\d+(?:\.\d+)?)", re.IGNORECASE),
+    re.compile(r"\bgrams?" + _NUM, re.IGNORECASE),
     # "total grams are 4.42", "total grams including 925 are 30.90",
     # "Grams: 2.7" - the number the sentence says the grams ARE.
-    re.compile(r"\bgrams?\b[^.\d]{0,40}?(?:\d+\s+)?(?:are|is|=|:|of)\s*(\d+(?:\.\d+)?)",
+    re.compile(r"\bgrams?\b[^.\d]{0,40}?(?:\d+\s+)?(?:are|is|=|:|of)\s*" + _NUM,
                re.IGNORECASE),
     # "total grams with stone 5.89" - the first number after "grams".
-    re.compile(r"\bgrams?\b[^\d]{0,25}?(\d+(?:\.\d+)?)", re.IGNORECASE),
+    re.compile(r"\bgrams?\b[^\d]{0,25}?" + _NUM, re.IGNORECASE),
 ]
 # Purity stamps, not weights: "total grams including 925 are 30.90" read as
 # 925 grams of sterling and a $479 max bid on a 31 g bracelet (2026-11-30).
@@ -83,7 +87,7 @@ _SIZE_BEFORE_RE = re.compile(r"\bsize\s*(?:is|:|-)?\s*$", re.IGNORECASE)
 # "TR582-131GR" is a style number (lot 85, same sale). "14K-3.2g" is a weight.
 _CODE_BEFORE_RE = re.compile(r"(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*\d)([\w-]+)-$", re.IGNORECASE)
 _STAMP_RE = re.compile(r"(?:\d{1,2}k[a-z]{0,2}|s?925)$", re.IGNORECASE)
-_DWT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*dwt\b", re.IGNORECASE)
+_DWT_RE = re.compile(_LONE_NUM + r"\s*dwt\b", re.IGNORECASE)
 _STONE_RE = re.compile(
     r"\b(with\s+stones?|diamonds?|pearls?|jade|emeralds?|rub(?:y|ies)|sapphires?|opals?|"
     r"turquoise|garnets?|amethysts?|topaz|onyx|coral|cameo|tiger'?s?\s*eye|crystals?|"
@@ -121,6 +125,14 @@ _CARATS_RE = re.compile(
     r"(?<![\d/.])(\d+(?:\.\d+)?|\.\d+)\s*-?(?:ct\.?\s*t?w|tcw|ctw|cts?|carats?)\b"
     r"(?!\.?\s*(?:\w+\s+)?gold)", re.IGNORECASE)
 _STRAND_RE = re.compile(r"\b(necklace|strand|choker|lariat)\b", re.IGNORECASE)
+# Pearls are strung, on a bracelet as on a necklace: 25.7 g of baroque pearls
+# with a 14K clasp read as $1,195 of gold. Named by the kind of pearl, that is:
+# a "Garnet & Pearl Bracelet" is gold links. A cuff or bangle is metal too.
+_PEARL_RE = re.compile(
+    r"\b(?:akoya|baroque|freshwater|cultured|tahitian|south\s+sea|strand)\b.*\bpearls?\b|"
+    r"\bpearls?\s+strand\b", re.IGNORECASE)
+_METAL_BRACELET_RE = re.compile(r"\b(?:cuff|bangle)s?\b", re.IGNORECASE)
+_STRUNG_RE = re.compile(r"\b(?:hand[\s-]*)?(?:knotted|strung)\b", re.IGNORECASE)
 # A watch weighs its movement and crystal too; the case and band are the
 # metal. A 61 g 14K watch read as 61 g of gold (2026-11-30).
 WATCH_METAL_SHARE = 0.8
@@ -137,7 +149,8 @@ def _grams(text: str) -> float | None:
         for m in rx.finditer(text):
             raw = m.group(1)
             g = float(raw)
-            if "." not in raw and int(g) in _HALLMARKS:
+            stamp = raw.lstrip(".")         # "925" and ".925" alike
+            if "." not in stamp and int(stamp) in _HALLMARKS:
                 continue                # a purity stamp, not a weight
             if rx is _GRAMS_RES[0]:
                 before = text[max(0, m.start() - 40):m.start()]
@@ -161,6 +174,11 @@ def _metal_share(title: str, text: str) -> float | None:
         return None                     # strung stone beads: mostly stone
     if _HEAVY_STONE_RE.search(title) and _STRAND_RE.search(title):
         return None                     # a stone necklace with metal parts
+    if (_PEARL_RE.search(title) and re.search(r"\bbracelet\b", title, re.IGNORECASE)
+            and not _METAL_BRACELET_RE.search(title)):
+        return None                     # strung pearls and a clasp
+    if stones and _STRUNG_RE.search(text):
+        return None                     # knotted between the stones
     if _STONE_DROP_RE.search(title) and _DROP_RE.search(title):
         return None                     # a stone or pearl with a small mount
     share = STONE_METAL_SHARE if stones else 1.0

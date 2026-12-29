@@ -95,3 +95,34 @@ def test_a_confirmation_built_on_phantom_gold_is_dropped(monkeypatch, old, kept)
                [(200, "10kt rose gold diamond ring"), (265, "10kt gold diamond ring")], 265,
                price_source="sold (SoldComps)", gold_check="confirmed", melt_value=old)
     assert float(e.metal_grams) == 2.65 and e.gold_check == kept
+
+
+@pytest.mark.parametrize("text,grams", [
+    ("5/8 inch wide.  .8g.", 0.8), ("wide..8g", 0.8), ("(.92g)", 0.92), ("0.8g", 0.8),
+    ("grams are .8", 0.8), ("total grams: .95", 0.95), ("7.8g", 7.8), ("size 6 1.5g", 1.5),
+    (".925 grams are 5.2", 5.2), ("sterling .925 5.2g", 5.2), ("wide.8g", None),
+    ("at widest point.5.2g", 5.2), ("Size 8.25.12.5g", 12.5), ("weight of5.33 g", 5.33),
+    (".5 dwt", 0.78)])
+def test_under_a_gram(text, grams):
+    assert metal._grams(text) == grams
+
+
+@pytest.mark.parametrize("title,desc,metal_grams", [
+    ("Baroque Multi Color Akoya Pearl Bracelet in 14k Yellow Gold",
+     "8.25 inches long. Hand knotted. Decorative bead clasp. 25.7g.", None),
+    ("Jade Bracelet in 14k Gold", "Hand-knotted, 20g", None),
+    ("Freshwater Pearl Bracelet in 14k Gold", "20g", None),
+    ("Garnet & Pearl Bracelet in 14k Gold", "5g", 3.5),
+    ("Freshwater Pearl Bangle in 14k Yellow Gold", "10g", 7.0),
+    ("Knot Bracelet in 14k Yellow Gold", "a knotted design, 10g", 10.0),
+    ("Diamond Tennis Bracelet in 14k Gold", "10g", 7.0)])
+def test_strung_pearls_are_not_gold(title, desc, metal_grams):
+    assert metal.assess(title, desc)["metal_grams"] == metal_grams
+
+
+def test_the_love_charm_is_not_a_gold_mine(monkeypatch):
+    monkeypatch.setattr(metal, "spot", lambda: {"gold": 3500.0, "silver": 40.0})
+    e = _grade("Love Pendant or Charm in 14k Yellow Gold", "5/8 inch wide.  .8g.",
+               [(200, "14k gold heart charm"), (190, "14K gold heart pendant")], 126.09,
+               price_source="active (eBay)", gold_check="confirmed", melt_value=531.52)
+    assert float(e.metal_grams) == 0.8 and float(e.melt_value) < 60 and e.gold_check is None
