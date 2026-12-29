@@ -202,3 +202,72 @@ def test_grading_checks_the_stone_on_jewelry_only(title, gated):
     assert ("other stones" in (e.roi_reason or "")) is gated
     if gated:
         assert e.roi_status == "PASS" and e.max_bid is None
+
+
+CHAIN = "10k White Gold Singapore Chain 1.0mm"
+
+
+@pytest.mark.parametrize("lot,comp,grams,fits", [
+    (CHAIN, "10K White Gold 5mm Diamond Cut Rope Chain Link Necklace 20", 0.9, False),
+    (CHAIN, "Vintage 10K Gold GND Singapore Chain 24 7.89g 2mm Necklace", 0.9, False),
+    (CHAIN, "10K WHITE GOLD 5.7G 22 INCH CHAIN MENS WOMENS", 0.9, False),
+    (CHAIN, "10K White Gold 1.1mm Singapore Chain Necklace 18 1.2g", 0.9, True),
+    (CHAIN, "10K White Gold Singapore Chain", 0.9, True),
+    ("1.00 Carat Black Diamond Ring", "Black Diamond Ring 15 Carat Emerald Cut", None, False),
+    ("1.00 Carat Black Diamond Ring", "2 Ct Black Diamond Ring", None, True),
+    ("4.00 TCW Diamond Earring 6p", "CARTIER Love ring 6P Diamond 18KWG", None, False),
+    ("VVS1 Lab Grown CVD Star Earrings", "Loose 4Ct Lab-Grown CVD Diamond", None, False),
+    ("Pearl Pendant", "Pearl Necklace 14K", None, True),
+    ("Sterling Bracelet", "9ct Gold Sterling Chain Bracelet 7", None, True),
+    ("1/4 ct Diamond Ring", "2 ct Diamond Ring", None, False),
+    ("14k Gold Pear Hoop 32mm Earrings", "14K Gold Hoops 20mm", None, True),
+])
+def test_same_type_and_size(lot, comp, grams, fits):
+    assert jewelry.same_piece(lot, comp, grams) is fits
+
+
+def test_plated_cannot_price_solid_gold():
+    info = jewelry.assess("14k Gold Pear Hoop 32mm Earrings")
+    assert not jewelry.comp_fits(info, "Silver Hoop Earrings in 14K Yellow Gold Plated", "14k Gold Hoops")
+    assert jewelry.comp_fits(info, "14K Yellow Gold Hoop Earrings", "14k Gold Hoops")
+
+
+@pytest.mark.parametrize("lot,comp,fits", [
+    ("Diamond Moissanite Ring", "14K Gold Natural Diamond Ring", False),
+    ("Diamond Moissanite Ring", "2Ct Moissanite Diamond Ring", True),
+    ("Diamond Moissanite Ring", "Moissanite Ring 925", True),
+    ("Black Diamond Ring", "Black Diamond Moissanite Ring", False),
+    ("Garnet Ring", "Garnet Diamond Ring", True)])
+def test_moissanite_is_not_diamond(lot, comp, fits):
+    assert pricing._stone_match(lot, comp) is fits
+
+
+def test_the_chain_you_corrected_is_caught_on_a_regrade():
+    from app import models
+    from app.workers.enrich import _apply_roi
+    big = _comps([(930, "10k White Gold Solid 2.5mm Rope Chain Necklace"),
+                  (600, "Vintage 10K Gold Singapore Chain 24 7.89g"),
+                  (575, "10K White Gold Franco Chain 8.2g 25")])
+    lot = models.Lot(title=CHAIN, description="Approximate Weight: 0.9 Gram(s).", category="",
+                     current_bid=18, next_bid=19, logistics_ease="EASY", source="Pickup")
+    def grade(source, **kw):
+        e = models.Enrichment(est_resale=160.7, comp_count=87, price_source=source, comps=big,
+                              user_overrides=kw.get("mine", []))
+        _apply_roi(lot, e)
+        return e
+    e = grade("sold (SoldComps)")
+    assert e.roi_status == "PASS" and "different type, size or weight (3 of 3)" in e.roi_reason
+    assert "different type" not in (grade("sold", mine=["est_resale"]).roi_reason or "")
+    assert "different type" not in (grade("audit-corrected (comps said $300)").roi_reason or "")
+
+
+def test_plain_gold_is_not_priced_by_diamonds():
+    from app import models
+    from app.workers.enrich import _made_of
+    hoops = "14k Gold Pear Hoop 32mm Earrings"
+    big = "UD India 14K White Gold 2.75 ctw Diamond Inside Out 32mm Hoop Earrings"
+    plain = _made_of(models.Lot(title=hoops, description="Solid 14k, high polish"))
+    assert plain["plain"] and not jewelry.comp_fits(plain, big, hoops)
+    assert jewelry.comp_fits(plain, "14K Gold Diamond Cut Hoop Earrings", hoops)
+    stones = _made_of(models.Lot(title=hoops, description="set with small diamonds"))
+    assert not stones["plain"] and jewelry.comp_fits(stones, big, hoops)

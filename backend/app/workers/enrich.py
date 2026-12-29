@@ -1049,12 +1049,17 @@ def _made_of(lot: models.Lot, search_title: str | None = None) -> dict | None:
     """What a jewelry lot is made of, from everything the listing says plus
     a karat mark the AI read off the photo. None when it isn't jewelry."""
     title = lot.title or ""
-    if search_title and search_title != title:
-        read = jewelry.assess(search_title, lot.description, lot.category)
-        said = jewelry.assess(title, lot.description, lot.category)
+    made_of = jewelry.assess(title, lot.description, lot.category)
+    if search_title and search_title != title and (not made_of or made_of["metal"] == "unstated"):
         # The photo can settle what the listing left out, not overrule it.
-        return read if not said or said["metal"] == "unstated" else said
-    return jewelry.assess(title, lot.description, lot.category)
+        made_of = jewelry.assess(search_title, lot.description, lot.category)
+    if made_of:
+        weighed = metal.assess(title, lot.description)
+        made_of["grams"] = weighed["grams"] if weighed else None
+        # No stone anywhere in the listing or in what the AI saw.
+        made_of["plain"] = not pricing._stones(
+            f"{title} {search_title or ''} {lot.description or ''}")
+    return made_of
 
 
 def _look_up(search_title: str, made_of: dict | None) -> dict:
@@ -1177,7 +1182,11 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
                           or "est_resale" in set(e.user_overrides or []))
                  else jewelry.wrong_comps(made_of, e.comps)
                  or (pricing.wrong_stones(lot.title, e.comps, e.comp_count)
-                     if made_of else None))
+                     if made_of else None)
+                 # The auditor saw the weight and the photos, and moved the
+                 # value off these comps for being the wrong size.
+                 or (None if (e.price_source or "").startswith("audit-corrected")
+                     else jewelry.wrong_pieces(made_of, lot.title, e.comps, e.comp_count)))
         e.profit = lead.profit
         # An audit demotion stands until the VALUE changes (which clears
         # gold_check) — recomputing ROI on a new bid or a reprice must not

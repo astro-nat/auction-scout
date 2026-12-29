@@ -146,12 +146,101 @@ def comp_metal(comp_title: str | None) -> str | None:
     return None
 
 
-def comp_fits(info: dict | None, comp_title: str | None) -> bool:
-    """Can this sold listing price that piece? Only ever turns away a BETTER
-    one: solid gold for a piece that isn't, real precious stones for
-    simulated ones."""
+# --- the same kind and size of thing ---------------------------------------
+# A 0.9 g, 1 mm chain was priced by 5 mm ropes at $913, and moissanite
+# earrings by a Cartier ring (2026-12-29). Each check needs BOTH sides to
+# say: silence is never a mismatch.
+_TYPES = {
+    "ring": re.compile(r"\b(?:rings?|(?:wedding|eternity|anniversary|engagement)\s+bands?)\b", re.I),
+    "ears": re.compile(r"\b(?:earrings?|studs?|hoops?|huggies?|ear\s+cuffs?)\b", re.I),
+    "wrist": re.compile(r"\b(?:bracelets?|bangles?|(?<!ear )cuffs?|anklets?)\b", re.I),
+    "neck": re.compile(r"\b(?:necklaces?|pendants?|chokers?|lockets?|charms?|lavalieres?)\b", re.I),
+    "pin": re.compile(r"\b(?:brooch(?:es)?|pins?)\b", re.I),
+}
+_CHAIN_RE = re.compile(r"\bchains?\b", re.I)
+_LOOSE_RE = re.compile(r"\bloose\b", re.I)
+_CARAT_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)\s*-?(?:ct\.?\s*t?w|tcw|ctw|cts?|carats?)\b(?!\.?\s*(?:\w+\s+)?gold)",
+                       re.I)
+_FRACTION_RE = re.compile(r"\b(\d+)\s*/\s*(\d+)\s*-?(?:ct|tcw|ctw|carats?)", re.I)
+_GRAMS_RE = re.compile(r"(\d+(?:\.\d+)?|\.\d+)\s*(?:g|gr|grs|gms?|grams?)\b", re.I)
+_MM_RE = re.compile(r"(\d+(?:\.\d+)?)\s*mm\b", re.I)
+MAX_CARAT_RATIO, MAX_GRAM_RATIO, MAX_CHAIN_WIDTH_RATIO = 2.5, 2.0, 1.6
+
+
+def types(text: str | None) -> set[str]:
+    out = {k for k, rx in _TYPES.items() if rx.search(text or "")}
+    if not out and _CHAIN_RE.search(text or ""):
+        out = {"neck"}
+    return out
+
+
+def _carats(text: str) -> list[float]:
+    whole = [int(a) / int(b) for a, b in _FRACTION_RE.findall(text) if int(b)]
+    return whole or [float(x) for x in _CARAT_RE.findall(text) if float(x) > 0]
+
+
+def _near(mine: list[float], theirs: list[float], ratio: float) -> bool:
+    if not mine or not theirs:
+        return True
+    a = max(mine)
+    return any(max(a, b) / min(a, b) <= ratio for b in theirs if b > 0)
+
+
+def same_piece(title: str | None, comp_title: str | None, grams: float | None = None) -> bool:
+    """Same type of jewelry, and near enough in carats, weight and, for a
+    chain, width."""
+    title, comp = title or "", comp_title or ""
+    mine, theirs = types(title), types(comp)
+    if mine and theirs and not mine & theirs:
+        return False
+    if mine and not theirs and _LOOSE_RE.search(comp):
+        return False
+    if not _near(_carats(title), _carats(comp), MAX_CARAT_RATIO):
+        return False
+    my_grams = [float(grams)] if grams else [float(x) for x in _GRAMS_RE.findall(title) if float(x)]
+    if not _near(my_grams, [float(x) for x in _GRAMS_RE.findall(comp)], MAX_GRAM_RATIO):
+        return False
+    if _CHAIN_RE.search(title) and _CHAIN_RE.search(comp):
+        return _near([float(x) for x in _MM_RE.findall(title) if float(x)],
+                     [float(x) for x in _MM_RE.findall(comp)], MAX_CHAIN_WIDTH_RATIO)
+    return True
+
+
+def _outclassed(info: dict, comp_title: str | None) -> bool:
+    """Plated for a solid gold lot, or diamonds for one with no stones:
+    plain 14K hoops were priced by a pair with 2.75 ct (2026-12-29)."""
+    if info["metal"] == "gold" and comp_metal(comp_title) == "coated":
+        return True
+    return bool(info.get("plain") and re.search(
+        r"\bdiamonds?\b|\bmoissanite\b", _DIAMOND_CUT_RE.sub(" ", comp_title or ""), re.I))
+
+
+def wrong_pieces(info: dict | None, title: str, comps: list | None,
+                 comp_count: int | None = None) -> str | None:
+    """Why the saved comps are the wrong type or size, or None. The saved
+    ones are the priciest, so when there were more, only a full miss counts."""
+    titles = [c.get("title") for c in (comps or []) if c.get("title")]
+    if not info or not titles:
+        return None
+    bad = sum(1 for t in titles if not same_piece(title, t, info.get("grams"))
+              or _outclassed(info, t))
+    all_seen = (comp_count or 0) <= len(titles)
+    if bad < len(titles) and not (all_seen and bad * 2 > len(titles)):
+        return None
+    return f"priced from jewelry of a different type, size or weight ({bad} of {len(titles)})"
+
+
+def comp_fits(info: dict | None, comp_title: str | None, title: str | None = None) -> bool:
+    """Can this sold listing price that piece? Turns away solid gold for a
+    piece that isn't and real precious stones for simulated ones; given the
+    lot's title, also plated for solid gold, and a different type or size."""
     if not info:
         return True
+    if title is not None:
+        if _outclassed(info, comp_title):
+            return False
+        if not same_piece(title, comp_title, info.get("grams")):
+            return False
     if info["metal"] != "gold" and comp_metal(comp_title) == "gold":
         return False
     if info["imitation"]:

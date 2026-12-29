@@ -628,7 +628,7 @@ _STONES = (
     "jade|jadeite|nephrite|emerald|ruby|rubies|sapphire|opal|turquoise|garnet|"
     "pearl|amethyst|topaz|diamond|onyx|coral|lapis|tanzanite|peridot|aquamarine|"
     "citrine|tourmaline|moonstone|amber|larimar|malachite|carnelian|morganite|"
-    "alexandrite|spinel|cameo|tiger'?s?\s*eye")
+    "alexandrite|spinel|moissanite|cameo|tiger'?s?\s*eye")
 _STONE_RE = re.compile(rf"\b({_STONES})s?\b", re.IGNORECASE)
 _DIAMOND_CUT_RE = re.compile(r"\bdiamond[\s-]*cut\b", re.IGNORECASE)
 _STONE_SAME = {"jadeite": "jade", "nephrite": "jade", "rubies": "ruby"}
@@ -649,7 +649,14 @@ def _stone_match(query: str, comp_title: str) -> bool:
     want = _stones(query)
     if not want:
         return True
-    return bool(want & _stones(comp_title))
+    theirs = _stones(comp_title)
+    # "Diamond Moissanite" is moissanite: it sells for a tenth of diamond,
+    # so neither can price the other however both are worded.
+    if ("moissanite" in want) != ("moissanite" in theirs) and "diamond" in want | theirs:
+        return False
+    if "moissanite" in want:
+        return True
+    return bool(want & theirs)
 
 
 def wrong_stones(title: str, comps: list | None, comp_count: int | None = None) -> str | None:
@@ -1543,7 +1550,7 @@ def lookup_comps(title: str, made_of: dict | None = None) -> dict:
                  # The lot's title, not the query: the short wordings drop the
                  # stone, and diamond rings priced an emerald one.
                  and _stone_match(title, c["title"])
-                 and jewelry.comp_fits(made_of, c["title"])
+                 and jewelry.comp_fits(made_of, c["title"], title)
                  and _motif_match(title, c["title"])
                  and _era_match(title, c["title"])
                  and _audience_match(title, c["title"])
@@ -1576,7 +1583,7 @@ def lookup_comps(title: str, made_of: dict | None = None) -> dict:
     for query in variants:
         comps = _active_lookup(query)
         comps = [c for c in comps if active_matches(title, query, c["title"])
-                 and jewelry.comp_fits(made_of, c["title"])]
+                 and jewelry.comp_fits(made_of, c["title"], title)]
         if comps and not comps_name_item(title, comps):
             continue
         kept = _iqr_records(comps)
