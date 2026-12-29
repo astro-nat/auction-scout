@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
@@ -167,6 +167,8 @@ def reprice(auction_id: int | None = None, weak_only: bool = False,
             unpriced_only: bool = False, dry_run: bool = False,
             auction_ids: list[int] | None = Query(None),
             category: str | None = None,
+            max_next_bid: float | None = Query(None, gt=0, description="leave out lots that cost more than this to bid on"),
+            closes_within_hours: float | None = Query(None, gt=0, le=8760, description="only lots closing within this long"),
             payload: schemas.RepriceRequest | None = Body(None),
             db: Session = Depends(get_db)):
     """Recompute comps + ROI for enriched lots using current pricing rules.
@@ -216,6 +218,16 @@ def reprice(auction_id: int | None = None, weak_only: bool = False,
         q = q.filter(models.Lot.auction_id.in_(auction_ids))
     if category:
         q = q.filter(models.Lot.category == category)
+    if max_next_bid is not None:
+        # The user's bid limit: a lot they will never bid on isn't worth a
+        # comp lookup. No bid on file counts as under it.
+        q = q.filter(func.greatest(func.coalesce(models.Lot.next_bid, 0),
+                                   func.coalesce(models.Lot.current_bid, 0)) <= max_next_bid)
+    if closes_within_hours is not None:
+        # The inventory's "Closes" dropdown. No closing time isn't soon.
+        now = datetime.now()
+        q = q.filter(models.Lot.closes_at >= now,
+                     models.Lot.closes_at <= now + timedelta(hours=closes_within_hours))
     if weak_only:
         q = q.filter(models.Enrichment.price_source.ilike("active%"))
     rows = q.all()

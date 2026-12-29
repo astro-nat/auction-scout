@@ -36,6 +36,7 @@ export function roiPercent(estRoi) {
 // a plain string (money) or a {value, label} pair; optionOf normalises.
 export const CLOSING_RANGES = [
   { value: '<1', label: '< 1 hr' },
+  { value: '<2', label: '< 2 hrs' },
   { value: '<24', label: '< 24 hrs' },
   { value: '<48', label: '< 2 days' },
   { value: '<168', label: '< 7 days' },
@@ -68,6 +69,24 @@ export function hoursUntil(closesAt, now, parse = (s) => new Date(s)) {
   return ms / 3600000
 }
 
+// The inventory's "Closes" dropdown, in hours. 0 is no limit.
+export const CLOSING_WINDOWS = [
+  { hours: 1, label: 'within 1 hour' },
+  { hours: 2, label: 'within 2 hours' },
+  { hours: 6, label: 'within 6 hours' },
+  { hours: 12, label: 'within 12 hours' },
+  { hours: 24, label: 'within 24 hours' },
+  { hours: 48, label: 'within 2 days' },
+  { hours: 168, label: 'within 7 days' },
+]
+
+// A lot that has closed, or has no closing time, is not closing soon.
+export function closesWithin(lot, hours, now, parse) {
+  if (!(Number(hours) > 0)) return true
+  const left = hoursUntil(lot?.closes_at, now, parse)
+  return left !== null && left <= Number(hours)
+}
+
 // Is this lot a gold mine - its bid still clears the target return after
 // fees? The grade is computed server-side and stored, so this only reads it.
 //
@@ -79,6 +98,14 @@ export function hoursUntil(closesAt, now, parse = (s) => new Date(s)) {
 // beside the box - which is what the toggling was asking for.
 export function isGoldMine(lot) {
   return (lot?.enrichment?.roi_status || '') === 'GOLD MINE'
+}
+
+// The next bid costs more than the user will ever pay (their limit,
+// 2026-12-29: nothing luxury, "like where bids are more than $500"). A lot
+// at exactly the limit stays, and so does one with no bid on file.
+export function isOverBidLimit(lot, limit) {
+  const bid = Math.max(Number(lot?.next_bid) || 0, Number(lot?.current_bid) || 0)
+  return Number(limit) > 0 && bid > Number(limit)
 }
 
 // Prices that rest on something observed - a sale, a printed price, an

@@ -10,6 +10,7 @@ import { aiDone, rowAction } from '../lib/pricing'
 import { PAGE_SIZES, pageButtons, pageWindow, savePageSize, savedPageSize, searchMatches, showingText } from '../lib/paging'
 import { compRows, shippingSummary, ebaySoldUrl } from '../lib/comps'
 import { houseRatioLabel, houseRatioTitle } from '../lib/calibration'
+import { bidText, maxText, nextBid, standingText } from '../lib/bids'
 import { CLOSING_RANGES, ROI_RANGES, hoursUntil, matchesFilter, presetsFor, roiPercent } from '../lib/filters'
 import { allSelected, chunked, inView, selectAll, toggle } from '../lib/selection'
 import { track } from '../lib/track'
@@ -184,7 +185,7 @@ const COLUMNS = [
     get: (l) => l.closes_at ? parseUtc(l.closes_at).getTime() : Number.MAX_SAFE_INTEGER,
     filterGet: (l) => hoursUntil(l.closes_at, Date.now(), parseUtc),
     filter: 'range', ranges: CLOSING_RANGES },
-  { key: 'bid', label: 'Bid', get: (l) => num(l.current_bid), filter: 'range', num: true },
+  { key: 'bid', label: 'Next Bid', get: nextBid, filter: 'range', num: true },
   { key: 'est_cost', label: 'Est Cost', get: (l) => num(l.est_cost), filter: 'range', num: true },
   { key: 'ship', label: 'Ship', get: (l) => l.logistics_ease, filter: 'values' },
   { key: 'est_resale', label: 'Est Resale', get: (l) => num(l.enrichment?.est_resale), filter: 'range', num: true },
@@ -216,7 +217,7 @@ function closesIn(closesAt, now) {
 function isOverbid(lot, e) {
   const trustworthy = (e.comp_count ?? 0) >= 3 || e.confidence === 'strong'
   return trustworthy && e.max_bid != null && e.roi_status !== 'GOLD MINE'
-    && Number(lot.current_bid ?? 0) > Number(e.max_bid) && Number(e.max_bid) > 0
+    && (nextBid(lot) ?? 0) > Number(e.max_bid) && Number(e.max_bid) > 0
 }
 
 // Why a $15 lot showing $60 resale returns 12% and not 300%: the ROI
@@ -1332,7 +1333,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                              ? { color: 'var(--danger)', fontWeight: 700 } : undefined}>
                   closes {closesIn(lot.closes_at, now).text}
                 </span>
-                <span>Bid {money(lot.current_bid)} / {money(lot.next_bid)}</span>
+                <span>{bidText(lot, money)} <span style={{ color: 'var(--muted)' }}>({standingText(lot, money)})</span></span>
                 <span>Cost {money(lot.est_cost)}</span>
                 <span title={e.gold_check === 'demoted' ? e.gold_check_note : undefined}
                       style={e.gold_check === 'demoted'
@@ -1352,7 +1353,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 )}
                 <span>Max bid {gold
                   ? <span className="price-sticker">{money(e.max_bid)}</span>
-                  : money(e.max_bid)}</span>
+                  : <span title={e.roi_reason || undefined}>{maxText(e.max_bid, money)}</span>}</span>
                 {e.est_roi != null && (
                   <span style={{ fontWeight: 600,
                                  color: Number(e.est_roi) < 0 ? 'var(--danger)'
@@ -1664,7 +1665,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
             <div>
               <strong>{basketLabel(g.goldCount, g.addonCount)}</strong>
               <div className="group-meta">
-                {money(g.basketBids)} in current bids · about {money(g.basketResale)} resale
+                {money(g.basketBids)} at the next bids · about {money(g.basketResale)} resale
               </div>
             </div>
           </div>
@@ -1822,17 +1823,20 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
   // how much of the ceiling the bid has used. A gold mine's ceiling is the
   // sticker; over it, the overage is what's said.
   function bidAgainstMax(lot, e, kind, { compact = false } = {}) {
-    const bid = num(lot.current_bid)
+    const bid = nextBid(lot)
     const max = num(e.max_bid)
     const over = kind === 'over' && bid != null && max != null
     const fill = bid != null && max ? Math.min(100, Math.round((bid / max) * 100)) : 0
     return (
       <div className="d-bid">
         <div className="d-bid-line">
-          <span>Bid {money(lot.current_bid)}</span>
+          <span title={standingText(lot, money)}>{bidText(lot, money)}</span>
           {kind === 'gold' && max != null ? <span className="price-sticker">max {money(max)}</span>
             : over ? <span className="d-over">{money(bid - max)} over max</span>
-            : max != null ? <span className="d-max">max {money(max)}</span>
+            : max > 0 ? <span className="d-max">max {money(max)}</span>
+            // An add-on is worth its bid on this trip whatever its own ceiling.
+            : max != null ? (kind === 'addon' ? null
+              : <span className="d-max" title={e.roi_reason || undefined}>{maxText(max, money)}</span>)
             : !compact && rowButton(lot, { fontSize: 12.5, padding: '2px 10px' })}
         </div>
         {max != null && (
@@ -2021,7 +2025,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
     const e = lot.enrichment || {}
     const closing = closesIn(lot.closes_at, now)
     const roi = e.est_roi == null ? null : Math.round(Number(e.est_roi) * 100)
-    const bid = num(lot.current_bid)
+    const bid = nextBid(lot)
     const max = num(e.max_bid)
     const ev = evidence(e)
     const cls = kind === 'gold' ? ' row-gold' : kind === 'addon' ? ' row-addon' : kind === 'over' ? ' row-overbid' : ''
@@ -2031,7 +2035,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
           {kind === 'gold' && max != null ? <span className="price-sticker">max {money(max)}</span>
             : kind === 'over' && bid != null && max != null
               ? <span className="d-over">{money(bid - max)} over your max</span>
-              : <span>{verdictChip(lot, e, kind)}{kind === 'addon' && max != null ? <span className="d-max"> · max {money(max)}</span> : null}</span>}
+              : <span>{verdictChip(lot, e, kind)}{kind === 'addon' && max > 0 ? <span className="d-max"> · max {money(max)}</span> : null}</span>}
           <span className={closing.urgent ? 'd-urgent' : undefined}>
             {(lot.item_closed ?? lot.auction_closed) ? 'closed' : `closes ${closing.text}`}
           </span>
@@ -2052,7 +2056,7 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
         <div className="d-card-nums">
           <span>
             <span style={{ color: 'var(--muted)' }}>#{lot.lot_number || '—'} · </span>
-            Bid {money(lot.current_bid)}
+            {bidText(lot, money)}
             {e.est_resale != null && <> · resale {money(e.est_resale)}</>}
             {ev && isPaleEvidence(ev) && <span style={{ color: 'var(--warn)' }}> ({EVIDENCE_LABEL[ev] || ev})</span>}
           </span>
@@ -2405,7 +2409,10 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                                ? { color: 'var(--danger)', fontWeight: 700 } : {}) }}>
                 {closesIn(lot.closes_at, now).text}
               </td>
-              <td className="num" style={cell}>{money(lot.current_bid)} / {money(lot.next_bid)}</td>
+              <td className="num" style={cell}>
+                {nextBid(lot) === null ? '—' : money(nextBid(lot))}
+                <div style={{ color: 'var(--muted)', fontSize: 11 }}>{standingText(lot, money)}</div>
+              </td>
               <td className="num" style={cell}>{money(lot.est_cost)}</td>
               <td style={cell}>
                 <EditableCell
@@ -2461,7 +2468,8 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                 {e.est_resale != null && <CompsPeek lot={lot} e={e} onLotUpdated={onLotUpdated} />}
               </td>
               <td className="num" style={cell}>
-                {gold ? <span className="price-sticker">{money(e.max_bid)}</span> : money(e.max_bid)}
+                {gold ? <span className="price-sticker">{money(e.max_bid)}</span>
+                  : <span title={e.roi_reason || undefined}>{maxText(e.max_bid, money)}</span>}
               </td>
               <td className="num" title={roiTooltip(lot, e, auctions[lot.auction_id])}
                   style={{ ...cell,

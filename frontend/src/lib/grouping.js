@@ -8,6 +8,8 @@
 //
 // Pure - no React, no fetch - so the rules are tested without a DOM.
 
+import { nextBid } from './bids'
+
 const isClosed = (lot) => Boolean(lot.item_closed ?? lot.auction_closed)
 const isGold = (lot) => lot.enrichment?.roi_status === 'GOLD MINE'
 
@@ -73,11 +75,11 @@ export function groupByAuction(lots, { auctions = {}, addonFloorPct = 50, isOver
       addonCount: addons.length,
       featured: basket,
       others,
-      // What the gold mines and add-ons cost at today's bids, and what
-      // they're expected to resell for. Current bids, not max bids: an
+      // What the gold mines and add-ons cost at the next bids, and what
+      // they're expected to resell for. Next bids, not max bids: an
       // add-on's max_bid is the gold-target ceiling, not what it's worth
       // paying as an add-on.
-      basketBids: sum(basket, (l) => l.current_bid),
+      basketBids: sum(basket, nextBid),
       basketResale: sum(basket, (l) => l.enrichment?.est_resale),
       bestRoi: rois.length ? Math.max(...rois) : null,
       firstClose: open.length ? Math.min(...open.map(closeTime)) : Infinity,

@@ -12,7 +12,7 @@ import { houseRatioLabel, houseRatioTitle } from './lib/calibration'
 import { initialView, saveView, viewFromHash, viewUrl } from './lib/view'
 import { queueCount } from './lib/queue'
 import { unpricedAcross } from './lib/pricing'
-import { isGoldMine, isOverMaxBid } from './lib/filters'
+import { CLOSING_WINDOWS, closesWithin, isGoldMine, isOverBidLimit, isOverMaxBid } from './lib/filters'
 import { matchCountFor, importLabel as matchLabel } from './lib/matching'
 import QueueView from './components/QueueView'
 import { installTracking, track } from './lib/track'
@@ -60,6 +60,9 @@ const FILTER_DEFAULTS = {
   hideNoUsShip: true,
   hideClosed: true,
   hideOverMax: true,
+  hideOverBid: true,
+  maxBidLimit: 500,
+  closingHours: 0,
   hideFar: true,
   maxDriveMinutes: 45,
   hidePowered: true,
@@ -75,7 +78,7 @@ const FILTER_DEFAULTS = {
 const VIEW_FILTER_DEFAULTS = {
   live: {
     hideLowValue: false, hideHardShip: false, hideNoUsShip: false, hideClosed: false,
-    hideOverMax: false, hideFar: false, hidePowered: false, hideNever: false,
+    hideOverMax: false, hideOverBid: false, hideFar: false, hidePowered: false, hideNever: false,
   },
 }
 
@@ -208,6 +211,11 @@ export default function App() {
   // box rather than a silent rule because it removes 4 lots in every 5, and
   // an inventory that shrinks by 82% with no way back reads as a fault.
   const [hideOverMax, setHideOverMax] = viewFilter('hideOverMax')
+  // The most the user will bid on anything, whatever it could resell for.
+  const [hideOverBid, setHideOverBid] = viewFilter('hideOverBid')
+  const [maxBidLimit, setMaxBidLimit] = viewFilter('maxBidLimit')
+  // Only lots closing within this many hours; 0 shows them all.
+  const [closingHours, setClosingHours] = viewFilter('closingHours')
   // Pickup auctions too far to drive to. On at 45 minutes; does nothing
   // until a drive-from address is saved (the times come from it). Lots of
   // an auction with no drive time yet are kept - unknown is not far.
@@ -657,8 +665,9 @@ export default function App() {
     // dropdown - so the request count quoted is the one the user meant.
     // Unscoped, a production dry run came back with 8,262 lots.
     const where = [selectedAuctions.length ? `${selectedAuctions.length} selected auction(s)` : 'all open auctions',
-                   categoryFilter ? `category "${categoryFilter}"` : null].filter(Boolean).join(', ')
-    return compsFor({ auctionIds: selectedAuctions, category: categoryFilter }, where)
+                   categoryFilter ? `category "${categoryFilter}"` : null,
+                   closingHours ? `closing ${CLOSING_WINDOWS.find((w) => w.hours === closingHours)?.label}` : null].filter(Boolean).join(', ')
+    return compsFor({ auctionIds: selectedAuctions, category: categoryFilter, closesWithinHours: closingHours }, where)
   }
 
   // One auction's "Price N" button: the same comps pass, just that auction.
@@ -680,7 +689,9 @@ export default function App() {
 
   // The default way to price: sold comps on each lot's own title, no AI.
   // AI is the second step, for the lots worth a closer look.
-  async function compsFor(scope, where) {
+  async function compsFor(auctionsInScope, where) {
+    // Lots over your bid limit are out of view, so they're not priced either.
+    const scope = { ...auctionsInScope, maxNextBid: hideOverBid ? maxBidLimit : null }
     try {
       const peek = await repriceUnpriced({ ...scope, dryRun: true })
       if (!peek.repricing) {
@@ -1106,6 +1117,7 @@ export default function App() {
         // A pickup-only lot in an auction outside the scan radius: HiBid
         // says it doesn't ship, and it's too far to collect. Never shown.
         if (l.unreachable_pickup) return false
+        if (!closesWithin(l, closingHours, Date.now(), parseUtc)) return false
         if (isJustTouched(l)) return true
         if (hideLowValue && isConfirmedLowValue(l)) return false
         if (hideHardShip && l.logistics_ease === 'HARD') return false
@@ -1122,7 +1134,7 @@ export default function App() {
                      auction_name: l.auction_name ?? auctionNames[l.auction_id] ?? '—',
                      item_closed: isClosedItem(l) }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lots, auctions, auctionIndex, showHiddenLots, hideLowValue, lowValueCutoff, hideHardShip, hideNoUsShip, hideClosed, cheapMediaOnly, maxPerItem, tooFarIds])
+  }, [lots, auctions, auctionIndex, showHiddenLots, hideLowValue, lowValueCutoff, hideHardShip, hideNoUsShip, hideClosed, cheapMediaOnly, maxPerItem, tooFarIds, closingHours])
   // What each of these two boxes removes from what the other boxes leave -
   // counted before either of them runs, so the number holds whether the box
   // is ticked or not. Counted independently of each other: a lot that is
@@ -1143,6 +1155,11 @@ export default function App() {
       (n, l) => n + (!isJustTouched(l) && l.never_label ? 1 : 0), 0),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lotsBeforeKinds])
+  const overBidCount = useMemo(
+    () => lotsBeforeKinds.reduce(
+      (n, l) => n + (!isJustTouched(l) && isOverBidLimit(l, maxBidLimit) ? 1 : 0), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [lotsBeforeKinds, maxBidLimit])
   // Now apply them. A just-touched lot is exempt here as it is above: a
   // result that vanishes the moment it arrives cannot be read.
   const lotsBeforeOverMax = useMemo(
@@ -1150,10 +1167,11 @@ export default function App() {
       if (isJustTouched(l)) return true
       if (hidePowered && l.powered_tool) return false
       if (hideNever && l.never_label) return false
+      if (hideOverBid && isOverBidLimit(l, maxBidLimit)) return false
       return true
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [lotsBeforeKinds, hidePowered, hideNever])
+    [lotsBeforeKinds, hidePowered, hideNever, hideOverBid, maxBidLimit])
   // What the over-max box would remove from what is otherwise on screen -
   // which is what its number should say. Exempt lots are not counted,
   // because they are not removed either.
@@ -1194,6 +1212,8 @@ export default function App() {
     changedRule('hideLowValue', hideLowValue, setHideLowValue,
                 `Hiding under $${lowValueCutoff}`, 'Showing low-value'),
     changedRule('hideOverMax', hideOverMax, setHideOverMax, 'Hiding over max bid', 'Showing over max bid'),
+    changedRule('hideOverBid', hideOverBid, setHideOverBid,
+                `Hiding bids over $${maxBidLimit}`, `Showing bids over $${maxBidLimit}`),
     changedRule('hidePowered', hidePowered, setHidePowered, 'Hiding power tools', 'Showing power tools'),
     changedRule('hideNever', hideNever, setHideNever, 'Hiding never-buy', 'Showing never-buy'),
     changedRule('hideHardShip', hideHardShip, setHideHardShip, 'Hiding hard to ship', 'Showing hard to ship'),
@@ -1203,6 +1223,10 @@ export default function App() {
                                `Hiding over ${maxDriveMinutes} min away`, 'Showing far auctions'),
     changedRule('cheapMediaOnly', cheapMediaOnly, setCheapMediaOnly, `Media under $${maxPerItem} only`, ''),
     filters.flaggedOnly && { name: 'Flagged only', off: () => setFilters((f) => ({ ...f, flaggedOnly: false })) },
+    // On a phone the dropdown is behind Filters, so say when it's on.
+    isMobile && closingHours > 0 && {
+      name: `Closes ${CLOSING_WINDOWS.find((w) => w.hours === closingHours)?.label}`,
+      off: () => setClosingHours(0) },
     categoryFilter && { name: categoryFilter, off: () => setCategoryFilter('') },
   ].filter(Boolean)
 
@@ -1378,7 +1402,21 @@ export default function App() {
             </span>
           )}
   </>)
-  const invLenses = (<>{invGold}{invFiltersButton}</>)
+  // Inventory only: Live is already one auction, in closing order.
+  const invClosing = view === 'items' && (
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
+                 title="Show only items that close within this long from now">
+            Closes
+            <select value={closingHours}
+                    onChange={(ev) => setClosingHours(Number(ev.target.value))}
+                    data-track="Closes within"
+                    style={{ padding: '4px 6px', fontSize: 13 }}>
+              <option value={0}>any time</option>
+              {CLOSING_WINDOWS.map((w) => <option key={w.hours} value={w.hours}>{w.label}</option>)}
+            </select>
+          </label>
+  )
+  const invLenses = (<>{invGold}{invClosing}{invFiltersButton}</>)
   const invPanel = (<>
         {filtersOpen && (
           <div style={{ marginTop: 8, padding: 12, borderRadius: 8,
@@ -1411,6 +1449,23 @@ export default function App() {
                   data-track="Hide over max bid"
                 /> Hide over max bid
                 <span style={{ color: 'var(--muted)' }}>({overMaxCount.toLocaleString()})</span>
+              </label>
+              <label style={panelRow}
+                     title="The most you will bid on anything, whatever it could resell for. A lot whose next bid is over this is hidden.">
+                <input
+                  type="checkbox"
+                  checked={hideOverBid}
+                  onChange={(ev) => setHideOverBid(ev.target.checked)}
+                  data-track="Hide bids over my limit"
+                /> Hide bids over $
+                <NumberField
+                  value={maxBidLimit}
+                  onCommit={setMaxBidLimit}
+                  min={1}
+                  aria-label="Highest bid to show, dollars"
+                  style={{ width: 62 }}
+                />
+                <span style={{ color: 'var(--muted)' }}>({overBidCount.toLocaleString()})</span>
               </label>
               <label style={panelRow}
                      title="Saws, sanders, compressors, mowers and the like - anything whose worth depends on a motor running, which a photo cannot show and you cannot test before bidding. Hand tools are not affected.">
@@ -2249,7 +2304,7 @@ export default function App() {
                   toolbarEnd={invActions}
                   toolbarAllLots={invImportMissing}
                   phoneFilters={invFiltersButton}
-                  phoneBehindFilters={<>{invScope}{invGold}</>}
+                  phoneBehindFilters={<>{invScope}{invGold}{invClosing}</>}
                   filtersOpen={filtersOpen}
                   loadedByAuction={loadedByAuction}
                   onSetLive={async (id, on) => {

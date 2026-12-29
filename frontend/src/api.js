@@ -177,10 +177,12 @@ export function enrichCategory(category, { skipHard = false, dryRun = false } = 
 
 // Comps-only first pass: every never-priced lot in an open auction, searched
 // on its raw title. No AI spend; about one SoldComps request per lot.
-export function repriceUnpriced({ auctionIds = [], category = '', dryRun = false } = {}) {
+export function repriceUnpriced({ auctionIds = [], category = '', maxNextBid = null, closesWithinHours = 0, dryRun = false } = {}) {
   const params = new URLSearchParams({ unpriced_only: 'true' })
   for (const id of auctionIds) params.append('auction_ids', String(id))
   if (category) params.set('category', category)
+  if (maxNextBid) params.set('max_next_bid', String(maxNextBid))
+  if (closesWithinHours) params.set('closes_within_hours', String(closesWithinHours))
   if (dryRun) params.set('dry_run', 'true')
   return request(`/lots/reprice?${params}`, { method: 'POST' })
 }

@@ -6,7 +6,7 @@ Test rows are stamped claimed where they sit 'queued', so the dev worker
 beside the suite never picks one up and spends a real call on it.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -136,3 +136,40 @@ def test_ai_price_what_comps_missed_leaves_locked_lots_alone(lots):
     db.commit()
     after = client.post("/lots/reinspect-no-comps", params={"dry_run": "true"}).json()["lots"]
     assert after - before == 1
+
+
+def test_the_bid_limit_keeps_dear_lots_out_of_bulk_pricing(lots):
+    db, made, auction_id = lots
+    scope = {"dry_run": "true", "unpriced_only": "true", "auction_id": auction_id}
+
+    def count(**extra):
+        return client.post("/lots/reprice", params={**scope, **extra}).json()["repricing"]
+
+    everything = count()
+    assert everything >= 1
+    bare = db.query(models.Lot).filter(models.Lot.id == made["bare"]).one()
+    bare.current_bid, bare.next_bid = 500, 525
+    db.commit()
+    assert count() == everything                          # no limit, no change
+    assert count(max_next_bid=500) == everything - 1
+    assert count(max_next_bid=525) == everything          # at the limit stays
+    bare.current_bid = bare.next_bid = None
+    db.commit()
+    assert count(max_next_bid=500) == everything          # no bid on file stays
+
+
+def test_the_closing_window_limits_bulk_pricing(lots):
+    db, made, auction_id = lots
+    now = datetime.now()
+
+    def count(hours):
+        return client.post("/lots/reprice", params={
+            "dry_run": "true", "unpriced_only": "true", "auction_id": auction_id,
+            "closes_within_hours": hours}).json()["repricing"]
+
+    assert count(2) == 0                                  # no closing time isn't soon
+    bare = db.query(models.Lot).filter(models.Lot.id == made["bare"]).one()
+    bare.closes_at = now + timedelta(hours=5)
+    db.commit()
+    assert count(2) == 0
+    assert count(24) == 1
