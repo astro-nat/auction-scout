@@ -136,6 +136,7 @@
     },
     {
       "brand": "Penn fishing reels",
+      "_disqualifiers": ["film reel", "movie reel", "penn state", "reel to reel"],
       "category": "fishing_reel",
       "tier": 2,
       "models": [

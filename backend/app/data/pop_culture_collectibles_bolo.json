@@ -349,7 +349,10 @@
       "platform_secondary": null,
       "comp_query_template": "topps {set} {year} sealed",
       "ship_class": "small_box",
-      "notes": "Topps factory-sealed wax boxes are the resale gold for trading cards. Junk-wax era (1986-92) is mostly commodity unless packaging-mint. Vintage (1950s-60s) sealed packs trade at extreme premium. Star Wars Topps (1977-83) and Garbage Pail Kids (1985-88) vintage trade well. Always verify pack/box hasn't been searched."
+      "notes": "Topps factory-sealed wax boxes are the resale gold for trading cards. Junk-wax era (1986-92) is mostly commodity unless packaging-mint. Vintage (1950s-60s) sealed packs trade at extreme premium. Star Wars Topps (1977-83) and Garbage Pail Kids (1985-88) vintage trade well. Always verify pack/box hasn't been searched.",
+      "_disqualifiers": [
+        "reprint"
+      ]
     },
     {
       "brand": "Loungefly",

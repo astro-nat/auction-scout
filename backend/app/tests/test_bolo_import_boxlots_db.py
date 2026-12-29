@@ -1,13 +1,9 @@
-"""Box lots under a BOLO-only import (`pytest -m db`).
+"""Group lots under a BOLO-only import (`pytest -m db`).
 
-A brand-only filter drops "Lot of Assorted Cameras" because no brand is
-named - which is backwards, since that is exactly the lot worth opening
-when cameras are on the list. A multi-item lot is kept when its title lands
-in a BOLO category.
-
-The risk is the opposite one: keeping every junk box in the sale. A
-warehouse auction is full of "Large Box of Miscellaneous Items", and those
-must still be dropped, so the category tokens carry a stop list.
+They follow the same rule as anything else: the title has to name something
+on the list. They used to come in on a category word alone ("Lot of
+Assorted Cameras"), which on 2026-12-29 let in 756 of 6,384 lots, down to
+bags of elastics and cases of dog treats.
 """
 
 from datetime import datetime, timezone
@@ -16,7 +12,6 @@ import pytest
 
 from app import models
 from app.database import SessionLocal
-from app.services.bolo import category_hint
 from app.workers.import_all import save_lots
 
 pytestmark = pytest.mark.db
@@ -62,69 +57,24 @@ def _kept(db, a):
                                   .filter(models.Lot.auction_id == a.id).all())
 
 
-@pytest.mark.parametrize("title,expected_hint", [
-    ("Lot of Assorted Cameras", "cameras"),
-    ("Box of Costume Jewelry", "costume jewelry"),
-    ("Bundle of Vintage Calculators", "calculators"),
-    ("Lot of Fishing Reels and Tackle", "fishing"),
-    ("Assorted Cast Iron Cookware Lot", "cast iron"),
-])
-def test_box_lots_in_a_bolo_category_are_recognised(title, expected_hint):
-    assert category_hint(title) == expected_hint
-
-
-def test_the_hint_is_stable_across_calls():
-    """The slugs yield both "camera" and "cameras". Iterating a set meant
-    the same title reported a different category run to run."""
-    seen = {category_hint("Lot of Assorted Cameras") for _ in range(5)}
-    assert len(seen) == 1, f"category_hint is non-deterministic: {seen}"
-
-
-@pytest.mark.parametrize("title", [
-    "Lot of Assorted Plastic Totes",
-    "Large Box of Miscellaneous Items",
-    "Bundle of Used Coat Hangers",
-    "Box of Assorted Paperwork and Files",
-])
-def test_junk_boxes_still_hint_at_nothing(title):
-    """The stop list is what stops a warehouse sale importing entirely."""
-    assert category_hint(title) is None
-
-
-def test_a_box_lot_is_imported_even_though_it_names_no_brand(auction):
+def test_a_group_lot_that_names_a_brand_is_kept_and_the_rest_are_not(auction):
     db, a = auction
     created, _, _ = save_lots(db, a, [
-        _lot("bx-1", "Lot of Assorted Cameras and Lenses"),
-        _lot("bx-2", "Lot of Assorted Plastic Totes"),
+        _lot("bx-1", "Lot of 3 Swarovski Crystal Figurines"),
+        _lot("bx-2", "Box of Sterling Earrings"),
+        _lot("bx-3", "Lot of Assorted Cameras and Lenses"),
+        _lot("bx-4", "Case of 12 bags of Beef dog treats"),
+        _lot("bx-5", "Collection of Fashion Jewelry"),
+        _lot("bx-6", "McIntosh MC275 Tube Amplifier"),
     ], bolo_only=True)
+    assert created == 3
+    assert _kept(db, a) == ["Box of Sterling Earrings",
+                            "Lot of 3 Swarovski Crystal Figurines",
+                            "McIntosh MC275 Tube Amplifier"]
+
+
+def test_a_full_import_still_keeps_every_group_lot(auction):
+    db, a = auction
+    created, _, _ = save_lots(db, a, [
+        _lot("bx-7", "Lot of Assorted Cameras and Lenses")], bolo_only=False)
     assert created == 1
-    assert _kept(db, a) == ["Lot of Assorted Cameras and Lenses"]
-
-
-def test_a_single_item_in_a_category_is_not_enough(auction):
-    """Only MULTI-ITEM lots get the category route. A lone "Camera Bag"
-    naming no brand is not evidence of anything worth importing."""
-    db, a = auction
-    created, _, _ = save_lots(db, a, [_lot("bx-3", "Camera Bag Black")],
-                              bolo_only=True)
-    assert created == 0
-
-
-def test_brand_matches_still_come_through_alongside(auction):
-    db, a = auction
-    created, _, _ = save_lots(db, a, [
-        _lot("bx-4", "McIntosh MC275 Tube Amplifier"),      # brand
-        _lot("bx-5", "Lot of Assorted Cameras"),            # category box lot
-        _lot("bx-6", "Box of Used Coat Hangers"),           # neither
-    ], bolo_only=True)
-    assert created == 2
-    assert "Box of Used Coat Hangers" not in _kept(db, a)
-
-
-def test_an_unfiltered_import_is_unaffected(auction):
-    db, a = auction
-    created, _, _ = save_lots(db, a, [
-        _lot("bx-7", "Lot of Assorted Plastic Totes"),
-        _lot("bx-8", "Box of Used Coat Hangers"),
-    ])
-    assert created == 2, "the filter leaked into an unfiltered import"

@@ -791,11 +791,22 @@
       "platform_secondary": null,
       "comp_query_template": "vintage wrangler 13mwz",
       "ship_class": "poly_mailer",
-      "notes": "Jackets ship in small_box."
+      "notes": "Jackets ship in small_box.",
+      "_disqualifiers": [
+        "jeep"
+      ]
     },
     {
       "brand": "Pendleton",
-      "_disqualifiers": ["terry pendleton", "rookie card", "baseball card", "trading card", "donruss", "topps", "fleer"],
+      "_disqualifiers": [
+        "terry pendleton",
+        "rookie card",
+        "baseball card",
+        "trading card",
+        "donruss",
+        "topps",
+        "fleer"
+      ],
       "category": "vintage_heritage",
       "tier": 2,
       "models": [
@@ -1266,7 +1277,13 @@
       "platform_secondary": "The RealReal / Fashionphile",
       "comp_query_template": "louis vuitton {model} authentic",
       "ship_class": "small_box",
-      "notes": "ONLY if you can authenticate. Authentication: stitching count per side, date code, hardware engraving, lining alignment. Do not buy at auction without comping AND authenticating photos."
+      "notes": "ONLY if you can authenticate. Authentication: stitching count per side, date code, hardware engraving, lining alignment. Do not buy at auction without comping AND authenticating photos.",
+      "_disqualifiers": [
+        "lv.x",
+        "lv. x",
+        "lv x ",
+        "underlayment"
+      ]
     },
     {
       "brand": "Designer luxury (Gucci/Chanel/Prada/Hermes/YSL/Fendi/Dior/Bottega)",

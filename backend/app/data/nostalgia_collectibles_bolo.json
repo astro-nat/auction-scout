@@ -2921,7 +2921,14 @@
       "comp_query_template": "pokemon {set} 1st edition {card}",
       "ship_class": "poly_mailer",
       "notes": "WOTC-era Pokemon TCG (1999-2003) is the apex of TCG nostalgia collecting. 1st Edition stamp is the most important visual signal — sets the price tier. Sealed WOTC booster packs/boxes from this era trade $200-15K depending on set + condition. Graded (PSA/BGS/CGC) cards trade 3-10x ungraded. PriceCharting's classifier already routes these correctly to the curated catalog (free comp), but BOLO matching surfaces them in the picker for prioritization.",
-      "condition_critical": true
+      "condition_critical": true,
+      "_disqualifiers": [
+        "gold foil",
+        "black foil",
+        "silver foil",
+        "keychain",
+        "eraser"
+      ]
     },
     {
       "brand": "Yu-Gi-Oh TCG (vintage 1st Edition)",

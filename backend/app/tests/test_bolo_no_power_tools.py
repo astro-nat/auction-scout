@@ -59,15 +59,3 @@ def test_the_batteries_are_still_wanted():
     """A battery is not a power tool - light, and it is the expensive part."""
     assert _brand("Dewalt DCB205 20V Max Battery 5Ah") == "Dewalt batteries (OEM only)"
     assert _brand("Milwaukee M18 Battery 5.0") == "Milwaukee batteries (OEM only)"
-
-
-def test_a_box_lot_of_power_tools_is_no_longer_worth_opening():
-    """category_hint is what makes an unbranded pile worth a look under the
-    BOLO-only filter. Both piles reduce to the token "tools", so dropping
-    that token would have lost the planes with the drills - the power-tool
-    wording is refused by name instead."""
-    for title in ("Lot of Assorted Power Tools", "Box of Cordless Tools",
-                  "Large Power Tool Lot"):
-        assert bolo.category_hint(title) is None, title
-    assert bolo.category_hint("Lot of Assorted Hand Tools")
-    assert bolo.category_hint("Box of Machinist Tools")

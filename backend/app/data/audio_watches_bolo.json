@@ -227,6 +227,7 @@
     },
     {
       "brand": "Citizen",
+      "_disqualifiers": ["senior citizen", "citizen band", "citizens band"],
       "category": "watches",
       "tier": 2,
       "models": [

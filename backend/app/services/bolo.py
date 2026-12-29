@@ -48,7 +48,6 @@ ceiling next to current_bid.
 from __future__ import annotations
 
 import hashlib
-from functools import lru_cache
 import os
 import json
 import re
@@ -161,7 +160,10 @@ _BOLO_MATCH_CACHE_PATH = _CACHE_DIR / "bolo_match_cache.json"
 #   v9 (2026-12-29): a brand word with no model must be in the item's own
 #      title (or its "Title:" line). "Accordion-fold design" in a
 #      description made a car sun shade a musical instrument.
-_MATCHER_LOGIC_VERSION = "9"
+#   v10 (2026-12-29): "sterling" and karat marks alone in a title; 10K GF;
+#      wider Brighton, Penn/Shimano, Citizen, vintage Topps and Pokemon;
+#      patent posters, Goldbacks and "LV.X" cards out.
+_MATCHER_LOGIC_VERSION = "10"
 # Some houses cut the lot title short and repeat it in full on a "Title:"
 # line that opens the description. That line is title, not prose.
 _FULL_TITLE_RE = re.compile(
@@ -638,6 +640,12 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "pokemon base set", "pokemon shadowless",
         "pokemon neo genesis", "pokemon neo discovery",
         "pokemon neo revelation", "pokemon neo destiny",
+        # Worth opening without a 1st Edition stamp. Not bare "pokemon
+        # cards": one sale had 139 lots of novelty foil cards.
+        *(f"{name} {what}" for name in ("pokemon", "pokémon") for what in (
+            "card binder", "cards binder", "binder", "collection binder",
+            "psa", "cgc", "bgs", "wotc", "booster box", "elite trainer box",
+            "lv.x", "jungle", "fossil", "team rocket")),
     ],
     "Yu-Gi-Oh TCG (vintage 1st Edition)":     [
         "yu-gi-oh 1st edition", "yu-gi-oh first edition",
@@ -1400,6 +1408,7 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
     "Gold-filled":                            [
         "gold filled", "gold-filled",
         "12k gf", "14k gf", "12k g.f.", "14k g.f.",
+        "=10k gf", "=10kt gf", "=10k g.f.", "=12kt gf", "=14kt gf", "=18k gf",
         "1/20 12k gf", "1/20 14k gf", "1/10 12k gf",
         "12k gold filled", "14k gold filled",
         # Bare "1/20" / "1/10" / "1/40" notation = gold-filled by trade
@@ -1764,6 +1773,8 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "c5000xg", "c4000xg", "c3000xg", "c2500hg", "c2000hgs",
         "tek600hga", "tek500hga", "tek700hga",
         "bnt 3906", "bnt3906",
+        # No model named: "Shimano Spinning Reel & Tackle Set"
+        "shimano reel", "shimano reels",
     ],
     "Daiwa fishing reels": [
         "daiwa saltiga", "daiwa steez", "daiwa zillion",
@@ -1792,6 +1803,7 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "penn 113h", "penn 114h", "penn 115l",
         "penn 9/0", "penn 12/0", "penn 6/0",
         "penn 209", "penn 309", "penn 209m",
+        "penn reel", "penn reels",
     ],
     "Lew's fishing reels": [
         "lew's speed spool", "lew's tournament",
@@ -3029,6 +3041,8 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "citizen series 8", "citizen chronomaster",
         "citizen aqualand", "citizen skyhawk",
         "citizen caliber 0100",
+        "citizen watch", "citizen watches", "citizen wristwatch",
+        "citizen quartz", "citizen automatic", "citizen chronograph",
     ],
     "Seiko": [
         "seiko",
@@ -3563,6 +3577,8 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "james avery",
         "brighton heart bracelet", "brighton charm",
         "brighton silver bracelet", "brighton necklace",
+        "brighton bracelet", "brighton earrings", "brighton pendant",
+        "brighton ring", "brighton watch", "brighton jewelry",
         "pandora bracelet", "pandora charm",
         "pandora ale", "pandora ring",
     ],
@@ -3672,6 +3688,9 @@ _BRAND_ALIASES: Dict[str, List[str]] = {
         "topps garbage pail", "topps gpk",
         "topps wacky packages",
         "topps mickey mantle", "topps rookie",
+        # Vintage by year; 1980 on is mostly junk wax.
+        *(f"={y} topps" for y in range(1951, 1980)),
+        *(f"=topps {y}" for y in range(1951, 1980)),
     ],
     # --- Recorded media -------------------------------------------------
     # Every phrase here is a label, a format or a pressing marker, because
@@ -3823,96 +3842,44 @@ def _whole_word_pattern(literal: str, max_gap_words: int = 6) -> re.Pattern:
 
 
 # ---------------------------------------------------------------------
-# Category hints for box lots
+# Metal words too common for an alias
 # ---------------------------------------------------------------------
-# A BOLO-only import keeps lots whose title names a brand. Box lots almost
-# never do: "Lot of Assorted Cameras" names no brand at all, yet it is the
-# lot worth opening when cameras are on your list.
-#
-# The tokens come from the category slugs already in the JSON (camera_canon,
-# cast_iron, fishing_reel), so the list follows the brand files rather than
-# drifting from them. What the slugs cannot supply is judgement about which
-# tokens are actually evidence, hence the stop list below.
-_CATEGORY_STOPWORDS = frozenset({
-    # Generic to the point of matching any junk box.
-    "accessories", "accessory", "consumable", "electronics", "equipment",
-    "gear", "parts", "replacement", "storage", "store", "supplies",
-    # Adjectives describing a tier, not a thing.
-    "budget", "contemporary", "designer", "heritage", "luxury", "mid",
-    "modern", "premium", "pro", "plus", "single", "size", "small",
-    "vintage", "virtual", "y2k", "boho", "nostalgia", "pop", "culture",
-    # Words whose everyday sense swamps the collectible one. "iron" is a
-    # laundry appliance far more often than it is a Griswold skillet, and
-    # the real signal there is the phrase, which is in _CATEGORY_PHRASES.
-    "iron", "case", "channel", "display", "board", "water", "metal",
-    "wear", "graphic", "oem", "multi", "protective", "pocket",
-})
-
-# Multi-word signals the single-token derivation cannot express.
-_CATEGORY_PHRASES = (
-    "cast iron", "trading cards", "sports cards", "costume jewelry",
-    "sterling silver", "vinyl records", "hand tools",
-    "video games", "board games", "fountain pens", "pocket knives",
-    "fishing tackle", "fishing lures", "hot wheels", "model trains",
-)
+# "Sterling Frog Pin" and "10K Exxonmobil Pin" are metal; "Noritake &
+# Sterling China" and "10K Steps Pedometer" are not. An alias would also
+# search descriptions, so these read the item's own title only, and each
+# brand's disqualifiers ("silver plated", "gold filled") still apply.
+_STERLING_RE = re.compile(r"(?<![a-z0-9])(?:sterling|sterlign)(?![a-z0-9])", re.I)
+_NOT_STERLING_RE = re.compile(
+    r"british sterling|pounds? sterling|sterling (?:heights|vineyards?|marlin|"
+    r"truck|publishing|plated?|holloway|sharpe|k\. ?brown|noble)|"
+    r"sterling\W+(?:and\W+|n\W+)?(?:noble|china)\b|"
+    r"\b(?:roger|rod|bruce|raheem|simply)\W+sterling|"
+    r"\b(?:faucet|toilet|bathtub|sink|shower|engine|book|novel)\b", re.I)
+_KARAT_RE = re.compile(r"(?<![a-z0-9$.])(?:9|10|14|18|22)\s?kt?(?![a-z0-9])", re.I)
+_JEWELRY_RE = re.compile(
+    r"\b(?:rings?|pins?|brooch(?:es)?|earrings?|studs?|hoops?|necklaces?|chains?|"
+    r"pendants?|charms?|bracelets?|bangles?|lockets?|cuff ?links?|tie (?:tack|bar|clip)|"
+    r"wedding band|anklet|signet)\b", re.I)
+_NOT_KARAT_RE = re.compile(
+    r"\b(?:run|race|marathon|steps?|miles?|btu|mah|ohms?|psi|resistors?|"
+    r"plated?|pl|clad|bonded|vermeil|filled|over|layered|overlay|tone|finish|"
+    r"gp|ge|gep|hge|rgp|gf)\b", re.I)
 
 
-@lru_cache(maxsize=1)
-def _category_tokens() -> tuple:
-    """Every category token worth treating as evidence, from the JSON files.
-
-    Returned as a TUPLE ordered longest-first, not a set: the slugs yield
-    both "camera" and "cameras", and iterating a set meant the hint for the
-    same title changed between runs. Longest-first also means the more
-    specific token wins when several apply.
-
-    Cached for the process: the brand files change at deploy time, not
-    while a job is running.
-    """
-    tokens = set()
-    for path in DEFAULT_BOLO_PATHS:
-        if not path.exists():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - a malformed file must not break import
-            continue
-        for brand in data.get("brands", []) or []:
-            for token in (brand.get("category") or "").split("_"):
-                token = token.strip().lower()
-                if len(token) >= 3 and token not in _CATEGORY_STOPWORDS:
-                    tokens.add(token)
-    return tuple(sorted(tokens, key=lambda t: (-len(t), t)))
-
-
-# Piles the user does not want opened, whatever category the words derive
-# to. "Power tools" is the case this exists for: the wanted category is
-# hand tools, and both piles reduce to the token "tools", so dropping the
-# token would lose the planes and squares along with the drills.
-_UNWANTED_PHRASES = (
-    "power tools", "power tool", "cordless tools", "cordless tool",
-)
-
-
-def category_hint(title: str) -> Optional[str]:
-    """The BOLO category a box lot appears to sit in, or None.
-
-    Whole-word only, so "cardboard" is not "cards" and "cameras" still
-    matches "camera". Phrases are checked first because they are the
-    stronger signal, and an unwanted phrase answers before any of them.
-    """
-    haystack = " " + re.sub(r"[^a-z0-9]+", " ", (title or "").lower()) + " "
-    for phrase in _UNWANTED_PHRASES:
-        if " " + phrase + " " in haystack:
-            return None
-    for phrase in _CATEGORY_PHRASES:
-        if " " + phrase + " " in haystack:
-            return phrase
-    words = set(haystack.split())
-    for token in _category_tokens():
-        if token in words or token + "s" in words:
-            return token
+def _title_only_metal(own_title: str) -> Optional[str]:
+    """The metal entry a bare "sterling" or karat mark in a title means."""
+    karat = _KARAT_RE.search(own_title)
+    if (karat and _JEWELRY_RE.search(own_title)
+            and not _NOT_KARAT_RE.search(own_title)):
+        return "Solid gold (10K-24K)"
+    if _STERLING_RE.search(own_title) and not _NOT_STERLING_RE.search(own_title):
+        return "Sterling silver"
     return None
+
+
+# "Hermes 2010 Buckle Patent Art 24x36" is a poster of a patent drawing. It
+# names a brand and is worth the paper.
+_PATENT_PRINT_RE = re.compile(r"\bpatent\s+(?:art|prints?|posters?)\b", re.I)
 
 
 class BoloMatcher:
@@ -4404,6 +4371,8 @@ class BoloMatcher:
         for hard_kill in _HARD_SKIP_PATTERNS:
             if hard_kill in haystack:
                 return None
+        if _PATENT_PRINT_RE.search(own_title):
+            return None
 
         # Skip-list shortcut: but only when no brand-alias hits. We
         # don't want to skip a "Coach made in USA" lot just because
@@ -4529,6 +4498,12 @@ class BoloMatcher:
                     return self._build_match(
                         canonical, m_name, confidence="model_only"
                     )
+
+        metal = _title_only_metal(own_title)
+        if metal in self._brand_meta:
+            _disqs = self._brand_meta[metal]["disqualifier_phrases"]
+            if not any(d in haystack for d in _disqs):
+                return self._build_match(metal, None, confidence="alias_only")
 
         # Pass 2f: Musical-instrument model-only.
         # Many titles include the model name without a brand-aliased

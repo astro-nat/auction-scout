@@ -22,10 +22,9 @@ from .. import models
 from ..services import hibid, jobs
 from ..services import shipping
 from ..services.timing import timed
-from .enrich import _apply_roi, apply_bolo_match, looks_multi_item
+from .enrich import _apply_roi, apply_bolo_match
 from ..services.boilerplate import is_boilerplate
 from ..services import hidden as hidden_lots
-from ..services.bolo import category_hint
 
 logger = logging.getLogger(__name__)
 
@@ -156,12 +155,9 @@ def save_lots(db: Session, auction: models.Auction, lots: list[dict], *,
             with _step(phase, "bolo_match"):
                 hit = apply_bolo_match(
                     probe, data.get("title") or "", data.get("description") or "")
-            if not hit:
-                # A box lot rarely names a brand. "Lot of Assorted Cameras"
-                # is exactly what to open when cameras are on the list.
-                title_text = data.get("title") or ""
-                hit = bool(looks_multi_item(title_text)
-                           and category_hint(title_text))
+            # Group lots follow the same rule. They used to come in on a
+            # category word alone ("Lot of Assorted Cameras"), which on
+            # 2026-12-29 was 756 of 6,384 lots: elastics, dog treats, books.
             if not hit:
                 skipped += 1
                 continue
