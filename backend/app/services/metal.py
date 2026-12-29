@@ -40,7 +40,7 @@ _SETTINGS_KEY = "spot_prices"
 _NOT_SOLID_RE = re.compile(
     r"\b(gold[\s-]*filled|g\.?f\.?|gold[\s-]*plated|plated|vermeil|gold[\s-]*tone|"
     r"goldtone|rolled[\s-]*gold|r\.?g\.?p\.?|h\.?g\.?e\.?|electroplated?|gold[\s-]*over|"
-    r"gold[\s-]*wash(?:ed)?|gold[\s-]*dipped)\b", re.IGNORECASE)
+    r"gold[\s-]*wash(?:ed)?|gold[\s-]*dipped|gold[\s-]*pl|gold[\s-]*ip|r\.?g[\s-]*pl)\b", re.IGNORECASE)
 _KARAT_RE = re.compile(r"\b(8|9|10|12|14|18|20|21|22|24)\s*(?:k|kt|karat)\b", re.IGNORECASE)
 _SILVER = [
     (re.compile(r"\b(?:999|\.999)\s*(?:fine\s*)?silver\b|\bfine\s+silver\b", re.I), 0.999),

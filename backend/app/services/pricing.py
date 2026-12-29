@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from . import coins, ebay, funko
+from . import coins, ebay, funko, jewelry
 
 logger = logging.getLogger(__name__)
 
@@ -1494,11 +1494,14 @@ def _active_lookup(query: str) -> list[dict]:
 
 # ------------------------------------------------------------------ main entry
 
-def lookup_comps(title: str) -> dict:
+def lookup_comps(title: str, made_of: dict | None = None) -> dict:
     """Estimate resale value for one lot title.
 
     Returns {est_resale, price_low, price_high, comp_count, price_source} —
     est_resale is None when nothing priced.
+
+    made_of is jewelry.assess() of the whole listing: a brass ring isn't priced
+    by gold ones. Left out, the title alone is read.
     """
     result = {"est_resale": None, "price_low": None, "price_high": None,
               "comp_count": 0, "price_source": None, "comps": []}
@@ -1509,6 +1512,7 @@ def lookup_comps(title: str) -> dict:
     variants = query_variants(title)
     if not variants:
         return result
+    made_of = made_of or jewelry.assess(title)
 
     best_partial: Optional[tuple] = None
     for query in variants:
@@ -1519,7 +1523,10 @@ def lookup_comps(title: str) -> dict:
         comps = [c for c in comps
                  if _relevant(query, c["title"]) and _quantity_match(title, c["title"])
                  and _model_match(query, c["title"])
-                 and _stone_match(query, c["title"])
+                 # The lot's title, not the query: the short wordings drop the
+                 # stone, and diamond rings priced an emerald one.
+                 and _stone_match(title, c["title"])
+                 and jewelry.comp_fits(made_of, c["title"])
                  and _motif_match(title, c["title"])
                  and _era_match(title, c["title"])
                  and _audience_match(title, c["title"])
@@ -1551,7 +1558,8 @@ def lookup_comps(title: str) -> dict:
     best = None
     for query in variants:
         comps = _active_lookup(query)
-        comps = [c for c in comps if active_matches(title, query, c["title"])]
+        comps = [c for c in comps if active_matches(title, query, c["title"])
+                 and jewelry.comp_fits(made_of, c["title"])]
         if comps and not comps_name_item(title, comps):
             continue
         kept = _iqr_records(comps)

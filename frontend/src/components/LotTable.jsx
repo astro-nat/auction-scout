@@ -1925,7 +1925,9 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
           <span className="badge metal"
                 title={e.melt_value != null
                   ? `${e.metal_label}${e.metal_grams ? `, ${e.metal_grams}g as listed` : ''} - worth about ${money(e.melt_value)} as metal at today's spot price`
-                  : `${e.metal_label} - no weight in the listing, so no melt value`}>
+                  : /^(Costume|Plated)/.test(e.metal_label)
+                    ? `The listing says this isn't solid gold or silver, so it is only priced against pieces like it`
+                    : `${e.metal_label} - no weight in the listing, so no melt value`}>
             {e.metal_label}{e.metal_grams ? ` · ${e.metal_grams}g` : ''}
           </span>
         )}

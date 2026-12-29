@@ -43,7 +43,7 @@ from .. import models, config
 from ..services import financials, gemini, hibid, jobs, price_log, pricing
 from ..services import funko, shipping
 from ..services import twins
-from ..services import metal
+from ..services import jewelry, metal
 from ..services import weight
 from ..services import mailer
 from ..services import gold_rules
@@ -923,7 +923,7 @@ def _enrich(lot: models.Lot, e: models.Enrichment, db: Session,
             _progress(db, e, "searching eBay for comparable sales…")
             pricing.soldcomps_usage_reset()
             with _step(phase, "comps"):
-                comps = pricing.lookup_comps(search_title)
+                comps = _look_up(search_title, _made_of(lot, search_title))
             if phase is not None:
                 # What the comps step spent on SoldComps itself: requests
                 # sent, time on the wire, answers from cache. The rest of
@@ -983,6 +983,23 @@ def _enrich(lot: models.Lot, e: models.Enrichment, db: Session,
     _apply_roi(lot, e)
 
 
+def _made_of(lot: models.Lot, search_title: str | None = None) -> dict | None:
+    """What a jewelry lot is made of, from everything the listing says plus
+    a karat mark the AI read off the photo. None when it isn't jewelry."""
+    title = lot.title or ""
+    if search_title and search_title != title:
+        read = jewelry.assess(search_title, lot.description, lot.category)
+        said = jewelry.assess(title, lot.description, lot.category)
+        # The photo can settle what the listing left out, not overrule it.
+        return read if not said or said["metal"] == "unstated" else said
+    return jewelry.assess(title, lot.description, lot.category)
+
+
+def _look_up(search_title: str, made_of: dict | None) -> dict:
+    return (pricing.lookup_comps(search_title, made_of) if made_of
+            else pricing.lookup_comps(search_title))
+
+
 def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
     """ROI verdict from whatever est_resale is currently on the enrichment.
     Always compute the ceiling when we have a resale estimate — even on
@@ -1001,7 +1018,11 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
             lot.title, lot.logistics_ease, metal.small_piece_grams(lot.title, lot.description))
         e.weight_source = "est" if e.weight_lb is not None else None
     mi = metal.assess(lot.title, lot.description)
-    e.metal_label = mi["label"] if mi else None
+    made_of = _made_of(lot, None if e.identity_note else e.enriched_title)
+    if made_of and made_of["metal"] == "base":
+        mi = None                       # "925 silver and brass alloy" has no melt
+    e.metal_label = (mi["label"] if mi
+                     else jewelry.LABELS.get(made_of["metal"]) if made_of else None)
     e.metal_grams = mi["grams"] if mi else None
     melt = metal.melt_value(mi)
     e.melt_value = melt
@@ -1086,6 +1107,13 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
         max_lb = rules["max_weight_lb"]
         thin_evidence = (rules["two_comps"] and (e.comp_count or 0) < 2
                          and not (from_title or audit_backed or melt_backed))
+        # Priced from pieces made of something better: a brass ring by six
+        # 14K diamond ones. Your own value and the metal's worth don't rest
+        # on those comps, so they stand. An auditor's correction doesn't:
+        # with no comp of the right kind it is one guess replacing another.
+        wrong = (None if (from_title or melt_backed
+                          or "est_resale" in set(e.user_overrides or []))
+                 else jewelry.wrong_comps(made_of, e.comps))
         e.profit = lead.profit
         # An audit demotion stands until the VALUE changes (which clears
         # gold_check) — recomputing ROI on a new bid or a reprice must not
@@ -1126,10 +1154,10 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
         e.roi_status = ("PASS" if (red_flag or lot.unreachable_pickup
                                    or too_big or too_heavy
                                    or titled_vehicle or not_genuine
-                                   or identity_uncertain
+                                   or identity_uncertain or wrong
                                    or thin_evidence or demoted or small_win)
                         else lead.status)
-        if demoted:
+        if demoted or wrong:
             # The auditor rejected this number and offered no replacement.
             # A ceiling, a profit and an ROI computed from it are guidance
             # derived from a rejected number - a LeBron rookie showed a
@@ -1158,6 +1186,8 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
             e.roi_reason = (f"identity uncertain: AI added {e.identity_note} - not in "
                             "the listing. Priced from the listing title; correct the "
                             "title to confirm what it is")
+        elif wrong:
+            e.roi_reason = wrong
         elif thin_evidence:
             n = e.comp_count or 0
             e.roi_reason = (f"only {n} comp{'s' if n != 1 else ''} — "
@@ -2169,6 +2199,7 @@ def _plan_reprice_lot(db: Session, lot_db_id: int) -> dict:
     e.fraud_note = fk["note"] if fk else None
     if fk and fk["authenticator"]:
         e.auth_required = True
+    plan["made_of"] = _made_of(lot, search_title)
     plan.update(title=lot_title, search_title=search_title,
                 retail=pricing.retail_from_title(lot_title), marks=marks)
     if plan["retail"] is not None and plan["retail"] < pricing.RETAIL_VERIFY_MIN:
@@ -2192,7 +2223,7 @@ def _fetch_reprice_comps(plan: dict) -> dict:
     retail claims come here too; their market cross-check is a lookup."""
     if plan["retail"] is not None:
         return pricing.verified_title_price(plan["title"], plan["search_title"])
-    return pricing.lookup_comps(plan["search_title"])
+    return _look_up(plan["search_title"], plan.get("made_of"))
 
 
 def _apply_reprice(db: Session, plan: dict, comps, audits: list | None = None) -> bool:
