@@ -208,6 +208,7 @@ def list_lots(
         for lot in rows:
             if lot.enrichment is not None:
                 lot.enrichment.comps = None
+                lot.enrichment.photo_labels = None
     return rows
 
 

@@ -76,6 +76,8 @@ STALE_BY_KIND = {
     "ship-analysis": float(os.environ.get("STALE_SHIP_ANALYSIS_SECONDS", "900")),
     # Heartbeats per lot; a lot is two SoldComps calls at up to 25s each.
     "str-golds": float(os.environ.get("STALE_STR_SECONDS", "300")),
+    # Heartbeats per lot; a lot is ten photo downloads and one model call.
+    "photo-golds": float(os.environ.get("STALE_PHOTO_CHECK_SECONDS", "600")),
 }
 
 

@@ -19,6 +19,7 @@ import { ADDON_FLOOR_KEY, ARRANGE_KEY, basketLabel, groupByAuction, savePref, sa
 import DriveFrom, { CarIcon, formatDrive } from './DriveFrom'
 import useMediaQuery from '../useMediaQuery'
 import { weightLabel, weightTitle } from '../lib/weight'
+import { photoLabel, photoTitle, photoVerdict } from '../lib/photoCheck'
 import { strLabel, strTitle } from '../lib/sellThrough'
 
 // The homework behind a resale number: the comp records the pricer actually
@@ -31,6 +32,7 @@ function CompsPeek({ lot, e, onLotUpdated, label, labelStyle }) {
   // payload and are read only here - so the first open fetches this one
   // lot, which always carries them.
   const [comps, setComps] = useState(e.comps ?? null)
+  const [photoLabels, setPhotoLabels] = useState(e.photo_labels ?? null)
   const [loading, setLoading] = useState(false)
   const [flagging, setFlagging] = useState(false)
   const rows = compRows(comps)
@@ -59,6 +61,7 @@ function CompsPeek({ lot, e, onLotUpdated, label, labelStyle }) {
     try {
       const full = await fetchLot(lot.lot_id)
       setComps(full.enrichment?.comps ?? [])
+      setPhotoLabels(full.enrichment?.photo_labels ?? null)
     } catch {
       setComps([])          // the link below still works
     } finally {
@@ -106,6 +109,9 @@ function CompsPeek({ lot, e, onLotUpdated, label, labelStyle }) {
             {r.url
               ? <a href={r.url} target="_blank" rel="noreferrer">{r.title}</a>
               : r.title}
+            {photoVerdict(photoLabels, r.image) && (
+              <div style={{ color: 'var(--muted)' }}>{photoVerdict(photoLabels, r.image)}</div>
+            )}
           </div>
         ))}
         {loading && (
@@ -1368,6 +1374,11 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
               {e.est_resale != null && <CompsPeek lot={lot} e={e} onLotUpdated={onLotUpdated} />}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
                 <span className="badge">{lot.logistics_ease}</span>
+                {photoLabel(e) && (
+                  <span className={`badge${e.photo_check === 'none' ? ' caution' : ''}`} title={photoTitle(e)}>
+                    {photoLabel(e)}
+                  </span>
+                )}
                 {weightLabel(e) && (
                   <span className="badge" title={weightTitle(e)}>{weightLabel(e)}</span>
                 )}
@@ -1942,6 +1953,11 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
             verify
           </span>
         )}
+        {photoLabel(e) && (
+          <span className={`badge${e.photo_check === 'none' ? ' caution' : ''}`} title={photoTitle(e)}>
+            {photoLabel(e)}
+          </span>
+        )}
         {lot.logistics_ease === 'HARD' && <span className="badge hard">Hard to ship</span>}
       </>
     )
@@ -2490,6 +2506,11 @@ export default function LotTable({ lots, onLotUpdated, onRefresh, onLotTouched,
                   <div style={{ color: 'var(--muted)', fontSize: 11 }} title={strTitle(e)}>
                     {strLabel(e)}
                   </div>
+                )}
+                {photoLabel(e) && (
+                  <span className={`badge${e.photo_check === 'none' ? ' caution' : ''}`} title={photoTitle(e)}>
+                    {photoLabel(e)}
+                  </span>
                 )}
               </td>
               <td style={cell}>

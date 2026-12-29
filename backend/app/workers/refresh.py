@@ -23,7 +23,7 @@ from ..database import SessionLocal
 from .. import config, models
 from ..services import hibid, jobs
 from ..services import open_state
-from .enrich import _apply_roi, queue_str_sweep
+from .enrich import _apply_roi, queue_photo_sweep, queue_str_sweep
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +202,7 @@ def run_bid_refresh(auction_ids: list[int], resume_job_id: str | None = None,
             queue_str_sweep(db)
         except Exception as exc:  # noqa: BLE001 - the refresh itself is done
             logging.getLogger(__name__).warning("Could not queue the STR sweep: %s", exc)
+        queue_photo_sweep(db)
         db.close()
     print(f"Bid refresh complete: {updated_total} lots updated")
 

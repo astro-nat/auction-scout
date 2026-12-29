@@ -29,6 +29,7 @@ export function compRows(comps) {
       + (c.date ? ` ${String(c.date).slice(0, 10)}` : ''),
     title: c.title || '',
     url: c.url || null,
+    image: c.image || null,
   }))
 }
 

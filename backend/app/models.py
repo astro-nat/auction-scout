@@ -251,6 +251,12 @@ class Enrichment(Base):
     # verdict fell back to PASS. Cleared whenever est_resale changes.
     gold_check = Column(String)
     gold_check_note = Column(String)
+    # Do the sold photos show the same item (services/photo_check)? Gold
+    # mines only: 'match' | 'none' | NULL = not checked, or no sold photos
+    # to check. Shown, never graded on. Cleared when the comps change.
+    photo_check = Column(String)
+    photo_check_note = Column(String)
+    photo_labels = Column(JSONB)       # [{image, label, why}] per comp looked at
     # Which identifiers the AI title asserted that the listing never had -
     # a brand, a model number, a card number, a quantity - or NULL when none.
     # Set at enrichment and re-price. When set, the comp search used the

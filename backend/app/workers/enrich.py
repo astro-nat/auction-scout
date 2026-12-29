@@ -47,6 +47,7 @@ from ..services import jewelry, metal
 from ..services import weight
 from ..services import mailer
 from ..services import gold_rules
+from ..services import photo_check
 from ..services import sell_through
 from ..services import settings as settings_store
 from ..services.bolo import BoloMatcher
@@ -452,6 +453,57 @@ def _check_str(db: Session, lot: models.Lot, e: models.Enrichment) -> bool:
     return True
 
 
+def _set_comps(e: models.Enrichment, comps: list | None) -> None:
+    """Replace the comps. The photo check judged the old ones, so it goes
+    with them - unless the lookup came back with the same sales (it is
+    cached for days), where paying to look again would learn nothing."""
+    def sales(rows):
+        return sorted(str((c.get("image"), c.get("price"))) for c in rows or []
+                      if isinstance(c, dict))
+    if sales(e.comps) != sales(comps):
+        e.photo_check = e.photo_check_note = e.photo_labels = None
+    e.comps = comps
+
+
+def _photo_due(e: models.Enrichment) -> bool:
+    return bool(photo_check.ENABLED and e.roi_status == "GOLD MINE"
+                and not e.photo_check and photo_check.pick(e.comps, e.est_resale))
+
+
+def _check_photos(db: Session, lot: models.Lot, e: models.Enrichment) -> bool:
+    """Compare a gold mine's photos with its sold comps' (the user's call,
+    2026-12-29: gold mines only, shown not gated). A failure leaves it due.
+    Returns whether it saved a result."""
+    if not _photo_due(e):
+        return False
+    comps, value = e.comps, e.est_resale
+    chosen = photo_check.pick(comps, value)
+    title, description = lot.title or "", lot.description or ""
+    urls = lot_image_urls(lot, photo_check.LOT_PHOTOS)
+    # House rule: never hold a transaction across the network.
+    db.commit()
+    lot_photos = _download_images(urls)
+    if not lot_photos:
+        return False
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        photos = list(pool.map(
+            lambda c: _download_image(photo_check.small(c["image"])), chosen))
+    looked = [(c, p) for c, p in zip(chosen, photos) if p]
+    if not looked:
+        return False
+    blocks = photo_check.content(title, description, lot_photos, looked, _image_mime)
+    found = photo_check.read(
+        _call_with_retry(lambda: photo_check.ask(client, blocks)), [c for c, _ in looked])
+    db.refresh(e)
+    # Re-priced while the model was looking: this answer is about other comps.
+    if found is None or e.comps != comps:
+        return False
+    e.photo_check, e.photo_check_note = found["check"], found["note"]
+    e.photo_labels = found["labels"]
+    db.commit()
+    return True
+
+
 def _progress(db: Session, e: models.Enrichment, text: str | None) -> None:
     """Publish a live stage update — the UI polls and shows this next to the
     spinner, so the user sees exactly what the worker is doing right now."""
@@ -466,7 +518,8 @@ def _progress(db: Session, e: models.Enrichment, text: str | None) -> None:
 _TWIN_FIELDS = ("enriched_title", "verdict", "confidence", "ai_source", "notes",
                 "identity_note", "fraud_note", "auth_required")
 _TWIN_PRICE_FIELDS = ("est_resale", "price_low", "price_high", "comp_count", "comps", "comp_query",
-                      "gold_check", "gold_check_note")
+                      "gold_check", "gold_check_note",
+                      "photo_check", "photo_check_note", "photo_labels")
 _TWIN_SUFFIX_RE = re.compile(r"\s*·\s*same title as lot .*$")
 
 
@@ -635,6 +688,14 @@ def run_comps(lot_db_id: int) -> None:
         db.close()
 
 
+def _check_photos_quietly(db: Session, lot: models.Lot, e: models.Enrichment) -> None:
+    try:
+        _check_photos(db, lot, e)
+    except Exception as exc:  # noqa: BLE001 - a missing photo check must not fail the lot
+        db.rollback()
+        logger.warning("Photo check failed for lot %s: %s", lot.id, exc)
+
+
 def _share_quietly(db: Session, lot: models.Lot, e: models.Enrichment) -> None:
     try:
         _share_with_twins(db, lot, e)
@@ -709,6 +770,7 @@ def run_enrichment(lot_db_id: int) -> None:
                 _check_str(db, lot, e)
             except Exception as exc:  # noqa: BLE001 — nor the STR check
                 logger.warning("STR check failed for lot %s: %s", lot_db_id, exc)
+            _check_photos_quietly(db, lot, e)
             _share_quietly(db, lot, e)
     finally:
         db.close()
@@ -796,7 +858,7 @@ def _enrich(lot: models.Lot, e: models.Enrichment, db: Session,
         e.price_low = None
         e.price_high = None
         e.comp_count = 0
-        e.comps = None
+        _set_comps(e, None)
         e.price_source = "placeholder title — not an item, not priced"
         e.max_bid = None
         e.est_roi = None
@@ -962,7 +1024,7 @@ def _enrich(lot: models.Lot, e: models.Enrichment, db: Session,
                                  comp_count=e.comp_count, query=search_title)
             # .get: the retail-in-title path predates the comps key on some
             # builders — missing simply means no evidence rows to show.
-            e.comps = comps.get("comps") or None
+            _set_comps(e, comps.get("comps") or None)
             e.comp_query = comps.get("comp_query")
             if mult != 1.0 and comps["price_source"]:
                 e.price_source += f" ×{mult:g} condition"
@@ -1593,6 +1655,7 @@ def run_inspection(lot_db_id: int) -> None:
                 _check_str(db, lot, e)
             except Exception as exc:  # noqa: BLE001 — nor the STR check
                 logger.warning("STR check failed for lot %s: %s", lot_db_id, exc)
+            _check_photos_quietly(db, lot, e)
             _share_quietly(db, lot, e)
     finally:
         db.close()
@@ -2042,6 +2105,7 @@ def run_regrade(resume_job_id: str | None = None) -> None:
             queue_str_sweep(db)
         except Exception as exc:  # noqa: BLE001 - the regrade itself is done
             logger.warning("Could not queue the STR sweep: %s", exc)
+        queue_photo_sweep(db)
         db.close()
     tail = f" — {lost} rows LOST to failed commits, see warnings" if lost else ""
     print(f"Re-grade complete: {changed} verdicts changed{tail}")
@@ -2097,6 +2161,7 @@ def run_audit_sweep(resume_job_id: str | None = None) -> None:
             jobs.update(job, current=i, detail=(lot.title or "")[:40])
     finally:
         jobs.finish(job)
+        queue_photo_sweep(db)
         db.close()
     print(f"Audit sweep complete: {audited} lots checked "
           f"({len(candidates)} thin candidates)")
@@ -2155,6 +2220,73 @@ def run_str_sweep(resume_job_id: str | None = None) -> None:
         jobs.finish(job)
         db.close()
     print(f"STR sweep complete: {checked} of {len(rows)} gold mines checked")
+
+
+def _photo_sweep_rows(db: Session) -> list[models.Lot]:
+    """Open, visible gold mines with sold photos nobody has compared."""
+    rows = (db.query(models.Lot)
+              .join(models.Enrichment)
+              .options(joinedload(models.Lot.enrichment))
+              .join(models.Auction, models.Lot.auction_id == models.Auction.id)
+              .filter(models.Enrichment.roi_status == "GOLD MINE",
+                      models.Enrichment.photo_check.is_(None),
+                      or_(models.Lot.hidden.is_(False), models.Lot.hidden.is_(None)),
+                      open_state.still_open(datetime.now()))
+              .all())
+    return [lot for lot in rows if _photo_due(lot.enrichment)]
+
+
+def queue_photo_sweep(db: Session) -> int:
+    """Queue the photo check when gold mines are waiting for one. Never
+    raises: it runs after other jobs, whose own work is already done."""
+    try:
+        n = len(_photo_sweep_rows(db)) if photo_check.ENABLED else 0
+        if n and not jobs.has_pending("photo-golds") and not jobs.has_active("photo-golds"):
+            jobs.enqueue("photo-golds", "Comparing gold mine photos with sold photos", total=n)
+        return n
+    except Exception as exc:  # noqa: BLE001
+        db.rollback()
+        logger.warning("Could not queue the photo check: %s", exc)
+        return 0
+
+
+def run_photo_sweep(resume_job_id: str | None = None) -> None:
+    """The photo check for every gold mine that is due one. Idempotent:
+    checked lots drop out, so a resume after a deploy does what's left."""
+    db: Session = SessionLocal()
+    job = resume_job_id or jobs.start("photo-golds", "Comparing gold mine photos with sold photos")
+    checked = 0
+    rows: list = []
+    # Same title and same comps in one run: one look serves them all.
+    answers: dict = {}
+    try:
+        rows = _photo_sweep_rows(db)
+        jobs.update(job, total=len(rows))
+        for i, lot in enumerate(rows, 1):
+            if jobs.is_cancelled(job):
+                print(f"Photo check cancelled after {i - 1} lots")
+                break
+            title = (lot.title or "")[:40]
+            try:
+                e = lot.enrichment
+                name = twins.title_key(lot.title)
+                key = (name, json.dumps(e.comps, sort_keys=True)) if name else None
+                if key in answers:
+                    e.photo_check, e.photo_check_note, e.photo_labels = answers[key]
+                    db.commit()
+                    checked += 1
+                elif _check_photos(db, lot, e):
+                    checked += 1
+                    if key:
+                        answers[key] = (e.photo_check, e.photo_check_note, e.photo_labels)
+            except Exception as exc:  # noqa: BLE001 - one lot must not stop the sweep
+                db.rollback()
+                logger.warning("Photo check failed for lot %s: %s", lot.id, exc)
+            jobs.update(job, current=i, detail=title)
+    finally:
+        jobs.finish(job)
+        db.close()
+    print(f"Photo check complete: {checked} of {len(rows)} gold mines checked")
 
 
 # How many comp lookups a re-price keeps in flight at once. The wait per lot
@@ -2280,7 +2412,7 @@ def _apply_reprice(db: Session, plan: dict, comps, audits: list | None = None) -
                              method="comps" if raw_title else "reprice",
                              price_source=e.price_source,
                              comp_count=e.comp_count, query=search_title)
-        e.comps = comps.get("comps") or None
+        _set_comps(e, comps.get("comps") or None)
         e.comp_query = comps.get("comp_query")
         if mult != 1.0 and comps["price_source"]:
             e.price_source += f" ×{mult:g} condition"
@@ -2528,6 +2660,7 @@ def run_reprice(lot_db_ids: list[int], resume_job_id: str | None = None) -> None
     finally:
         pool.shutdown(wait=True)
         jobs.finish(job)
+        queue_photo_sweep(db)
         db.close()
     print(f"Reprice complete: {repriced} updated, {skipped} kept (hand-corrected)")
 

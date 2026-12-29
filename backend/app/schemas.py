@@ -47,6 +47,9 @@ class EnrichmentOut(BaseModel):
     roi_reason: Optional[str] = None
     gold_check: Optional[str] = None       # confirmed | corrected | demoted | null
     gold_check_note: Optional[str] = None
+    photo_check: Optional[str] = None      # match | none | null (shown, not graded)
+    photo_check_note: Optional[str] = None
+    photo_labels: Optional[list] = None    # [{image, label, why}]
     identity_note: Optional[str] = None
     fraud_note: Optional[str] = None
     comp_flagged: bool = False

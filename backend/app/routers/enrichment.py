@@ -297,6 +297,15 @@ def str_golds(db: Session = Depends(get_db)):
     return {"checking": queue_str_sweep(db)}
 
 
+@router.post("/photo-golds", status_code=202)
+def photo_golds(db: Session = Depends(get_db)):
+    """Queue the photo check for every open gold mine that has sold photos
+    and no check yet. About a cent a lot; nothing when none are due.
+    Re-prices, regrades and bid refreshes queue this themselves."""
+    from ..workers.enrich import queue_photo_sweep
+    return {"checking": queue_photo_sweep(db)}
+
+
 @router.post("/match-twins")
 def match_twins(dry_run: bool = True,
                 auction_id: list[int] | None = Query(None, description="limit to these auctions"),

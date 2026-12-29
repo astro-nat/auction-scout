@@ -670,6 +670,8 @@ tr.row-addon td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .chip-over { color: var(--danger); }
 .chip-unpriced { background: var(--badge-bg); color: var(--text); }
 
+/* Look before you trust it: not wrong, not proven. */
+.badge.caution { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); font-weight: 600; cursor: help; }
 .badge.hard { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); font-weight: 600; }
 
 /* Row actions live at the end of the row: price or re-check, and a
