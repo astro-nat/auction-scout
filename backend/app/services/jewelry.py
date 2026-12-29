@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 
+from .metal import NOT_GOLD_RE, NOT_SILVER_RE
+
 _JEWELRY_RE = re.compile(
     r"\b(rings?|necklaces?|bracelets?|bangles?|earrings?|pendants?|brooch(?:es)?|"
     r"chokers?|anklets?|cuffs?|charms?|lockets?|studs?|hoops?|jewel(?:le)?ry|"
@@ -57,6 +59,12 @@ _SILVER_RE = re.compile(
     r"\bsterl(?:ing|ign|in|lng)\b|(?<![\d.])\.?925\b|\bs925\b|\b(?:fine|coin|solid)\s+silver\b|"
     r"\b\.?(?:800|900|950|999)\s+(?:\w+\s+)?silver\b", re.IGNORECASE)
 
+# How sold listings also write gold: "18ct gold", "14KY", "Pt900", or just
+# "yellow gold". Missed, they priced sterling rings at $949 (2026-12-29).
+_COMP_GOLD_RE = re.compile(
+    r"\b(?:8|9|10|13|14|15|18|21|22|24)\s*(?:ct\.?\s+(?:\w+\s+){0,2}gold|k[ywr]g?)\b|"
+    r"\bpt\s*-?9[05]0\b", re.IGNORECASE)
+
 # "14K Rose Gold Finish", "14k over silver": karat words on a coated comp.
 _COMP_COATED_RE = re.compile(
     rf"(?:{_COATED})(?![a-z])|\b{_KARAT}\s+(?:\w+\s+){{0,2}}(?:finish|over|gp|ep|pl|tone)\b",
@@ -87,7 +95,7 @@ LABELS = {"base": "Costume", "coated": "Plated or filled"}
 
 def assess(title: str | None, listing: str | None = None,
            category: str | None = None) -> dict | None:
-    """{metal, imitation} for a jewelry lot; None for anything else.
+    """{metal, imitation, no_silver} for a jewelry lot; None for anything else.
 
     metal: 'gold' (or platinum), 'silver', 'coated' (plated or filled),
     'base' (brass, alloy, costume) or 'unstated'. When the listing names
@@ -99,8 +107,12 @@ def assess(title: str | None, listing: str | None = None,
         return None
     if not (_JEWELRY_RE.search(title) or _JEWELRY_RE.search(category or "")):
         return None
-    head = _HARMLESS_RE.sub(" ", title)
-    text = f"{head} {_HARMLESS_RE.sub(' ', listing or '')}"
+    def words(s: str) -> str:
+        return NOT_GOLD_RE.sub(" ", NOT_SILVER_RE.sub(" ", _HARMLESS_RE.sub(" ", s)))
+    head = words(title)
+    text = f"{head} {words(listing or '')}"
+    denied_silver = bool(NOT_SILVER_RE.search(title))
+    denied_gold = bool(NOT_GOLD_RE.search(f"{title} {listing or ''}"))
     karat_title = bool(_KARAT_RE.search(head) or _PLATINUM_RE.search(head)
                        or _GOLD_STAMP_RE.search(head))
     if _COATED_RE.search(head):
@@ -130,10 +142,16 @@ def assess(title: str | None, listing: str | None = None,
         metal = "gold"
     else:
         metal = "unstated"
+    if metal == "gold" and denied_gold:
+        metal = "coated"
+    elif metal in ("silver", "unstated") and denied_silver:
+        metal = "base"
+    # Costume with no silver in it at all: sterling can't price it either.
+    no_silver = metal == "base" and (denied_silver or not _SILVER_RE.search(text))
     stones = _LAB_DIAMOND_RE.sub(" ", text)
     imitation = bool(_IMITATION_RE.search(stones)) and not (
         _GENUINE_RE.search(title) or _GENUINE_STONE_RE.search(text))
-    return {"metal": metal, "imitation": imitation}
+    return {"metal": metal, "imitation": imitation, "no_silver": no_silver}
 
 
 def comp_metal(comp_title: str | None) -> str | None:
@@ -141,9 +159,34 @@ def comp_metal(comp_title: str | None) -> str | None:
     t = _HARMLESS_RE.sub(" ", comp_title or "")
     if _COMP_COATED_RE.search(t):
         return "coated"
-    if _KARAT_RE.search(t) or _PLATINUM_RE.search(t) or _GOLD_STAMP_RE.search(t):
+    if (_KARAT_RE.search(t) or _PLATINUM_RE.search(t) or _GOLD_STAMP_RE.search(t)
+            or _COMP_GOLD_RE.search(t)
+            or (_GOLD_COLOUR_RE.search(t) and not _SILVER_RE.search(t))):
         return "gold"
     return None
+
+
+_WORD_RE = re.compile(r"[a-z]{2,}|\d+(?:[./]\d+)?", re.IGNORECASE)
+_SMALL_WORDS = {"and", "with", "the", "in", "of", "ct", "ctw", "tcw", "carat", "carats"}
+
+
+def _same_words(title: str, comp_title: str) -> bool:
+    """The comp has every word and number of the lot's title: the same item."""
+    mine = {w.lower() for w in _WORD_RE.findall(title)} - _SMALL_WORDS
+    return len(mine) >= 4 and mine <= {w.lower() for w in _WORD_RE.findall(comp_title)}
+
+
+def _finer_setting(info: dict, title: str | None, comp_title: str | None) -> bool:
+    """A diamond listing that names no metal, for a silver or plated lot.
+    Sellers of silver say so; one that doesn't is nearly always gold, or a
+    loose stone."""
+    comp = comp_title or ""
+    return bool(info["metal"] in ("silver", "coated")
+                and _PRECIOUS_RE.search(_DIAMOND_CUT_RE.sub(" ", title or ""))
+                and _PRECIOUS_RE.search(_DIAMOND_CUT_RE.sub(" ", comp))
+                and not _SILVER_RE.search(comp)
+                and comp_metal(comp) != "coated"
+                and not _same_words(title or "", comp))
 
 
 # --- the same kind and size of thing ---------------------------------------
@@ -241,7 +284,11 @@ def comp_fits(info: dict | None, comp_title: str | None, title: str | None = Non
             return False
         if not same_piece(title, comp_title, info.get("grams")):
             return False
+        if _finer_setting(info, title, comp_title):
+            return False
     if info["metal"] != "gold" and comp_metal(comp_title) == "gold":
+        return False
+    if info.get("no_silver") and _SILVER_RE.search(NOT_SILVER_RE.sub(" ", comp_title or "")):
         return False
     if info["imitation"]:
         t = _DIAMOND_CUT_RE.sub(" ", comp_title or "")
@@ -250,11 +297,27 @@ def comp_fits(info: dict | None, comp_title: str | None, title: str | None = Non
     return True
 
 
-def wrong_comps(info: dict | None, comps: list | None) -> str | None:
+def wrong_comps(info: dict | None, comps: list | None, title: str | None = None,
+                comp_count: int | None = None, value: float | None = None) -> str | None:
     """Why the saved comps can't price this piece, or None. For lots priced
     before this rule: a regrade judges them without a new search."""
     if not info or not comps:
         return None
+    if title and info["metal"] in ("silver", "coated"):
+        kind = "silver" if info["metal"] == "silver" else "plated or gold-filled"
+        fits = [c for c in comps if comp_fits(info, c.get("title"))
+                  and not _finer_setting(info, title, c.get("title"))]
+        # The saved ones are the priciest: with more unsaved, only a full
+        # miss counts. With all of them here, two have to be silver.
+        all_seen = (comp_count or 0) <= len(comps)
+        if len(fits) < (2 if all_seen else 1) and len(fits) < len(comps):
+            return (f"{kind}, but priced from gold or unnamed-metal sales "
+                    f"({len(comps) - len(fits)} of {len(comps)})")
+        # The AI marked a $1,163 gold price down to $225; the two silver
+        # sales of that very ring were $48 and $90 (lot 201, 2026-12-29).
+        best = max((float(c.get("price") or 0) for c in fits), default=0.0)
+        if all_seen and value and best and len(fits) < len(comps) and value > 1.5 * best:
+            return f"{kind}, and the comps that match it sold for ${best:.0f} at most"
     bad = [c for c in comps if not comp_fits(info, c.get("title"))]
     if len(bad) * 2 <= len(comps):
         return None
@@ -263,5 +326,5 @@ def wrong_comps(info: dict | None, comps: list | None) -> str | None:
             "gold": "simulated stones"}[info["metal"]]
     if info["imitation"] and info["metal"] != "gold":
         what += " with simulated stones"
-    return (f"{what}, but priced from solid gold or real-stone sales "
+    return (f"{what}, but priced from solid gold{', silver' if info.get('no_silver') else ''} or real-stone sales "
             f"({len(bad)} of {len(comps)})")

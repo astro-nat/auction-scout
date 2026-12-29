@@ -41,6 +41,15 @@ _NOT_SOLID_RE = re.compile(
     r"\b(gold[\s-]*filled|g\.?f\.?|gold[\s-]*plated|plated|vermeil|gold[\s-]*tone|"
     r"goldtone|rolled[\s-]*gold|r\.?g\.?p\.?|h\.?g\.?e\.?|electroplated?|gold[\s-]*over|"
     r"gold[\s-]*wash(?:ed)?|gold[\s-]*dipped|gold[\s-]*pl|gold[\s-]*ip|r\.?g[\s-]*pl)\b", re.IGNORECASE)
+# "Native American Non Sterling Squash Necklace" read as Sterling and was
+# priced by $1,300 silver ones (2026-12-29). Not "Forget Me Not Sterling
+# Bracelet", which is silver, nor "not marked sterling", which may be.
+_OF = r"(?:(?:real|solid|genuine|actual|pure)\s+)?"
+NOT_SILVER_RE = re.compile(
+    rf"(?<!me )(?<!me-)\b(?:non|not|isn'?t|aren'?t|no)[\s-]+{_OF}"
+    r"(?:sterling(?:\s+silver)?|(?:925\s+)?silver|\.?925)\b", re.IGNORECASE)
+NOT_GOLD_RE = re.compile(
+    rf"\b(?:non|not|isn'?t|aren'?t|no)[\s-]+{_OF}gold\b", re.IGNORECASE)
 _KARAT_RE = re.compile(r"\b(8|9|10|12|14|18|20|21|22|24)\s*(?:k|kt|karat)\b", re.IGNORECASE)
 _SILVER = [
     (re.compile(r"\b(?:999|\.999)\s*(?:fine\s*)?silver\b|\bfine\s+silver\b", re.I), 0.999),
@@ -67,6 +76,13 @@ _GRAMS_RES = [
 # Purity stamps, not weights: "total grams including 925 are 30.90" read as
 # 925 grams of sterling and a $479 max bid on a 31 g bracelet (2026-11-30).
 _HALLMARKS = {375, 417, 585, 750, 800, 900, 916, 925, 950, 958, 999}
+# "Size: 7 Gram Weight: 2.65" is a size 7 ring, not 7 grams: that put $233 of
+# gold in a ring holding $62 (HiBid 805717 lot 53, 2026-12-29).
+_NEXT_IS_THE_WEIGHT_RE = re.compile(r"\s*(?:weight|wt)\b\.?\s*[:=-]?\s*\.?\d", re.IGNORECASE)
+_SIZE_BEFORE_RE = re.compile(r"\bsize\s*(?:is|:|-)?\s*$", re.IGNORECASE)
+# "TR582-131GR" is a style number (lot 85, same sale). "14K-3.2g" is a weight.
+_CODE_BEFORE_RE = re.compile(r"(?<![\w-])(?=[\w-]*[a-z])(?=[\w-]*\d)([\w-]+)-$", re.IGNORECASE)
+_STAMP_RE = re.compile(r"(?:\d{1,2}k[a-z]{0,2}|s?925)$", re.IGNORECASE)
 _DWT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*dwt\b", re.IGNORECASE)
 _STONE_RE = re.compile(
     r"\b(with\s+stones?|diamonds?|pearls?|jade|emeralds?|rub(?:y|ies)|sapphires?|opals?|"
@@ -94,8 +110,16 @@ _HEAVY_STONE_RE = re.compile(
     r"rhodonite|labradorite|shell)\b", re.IGNORECASE)
 # A carved jade or a pearl hanging from a gold mount: the stone is most of the
 # weight. A 1.67 g jade pendant read as $101 of 18K when the gold is a bail.
-_STONE_DROP_RE = re.compile(r"\b(jade|pearls?|coral|cameo|amber)\b", re.IGNORECASE)
-_DROP_RE = re.compile(r"\b(pendant|earrings?|charm)\b", re.IGNORECASE)
+_STONE_DROP_RE = re.compile(
+    r"\b(?:(jade|pearls?|coral|cameo|amber)\b|amber(?=pendant|necklace|earring|bracelet|ring))",
+    re.IGNORECASE)
+_DROP_RE = re.compile(r"(?:\b|(?<=amber))(pendant|earrings?|charm)\b", re.IGNORECASE)
+# A carat is a fifth of a gram: 95 ct of tanzanite is 19 of a necklace's 21 g,
+# which read as $699 of gold. Not "18ct gold", a karat, nor the 8 of "1/8ct".
+GRAMS_PER_CARAT = 0.2
+_CARATS_RE = re.compile(
+    r"(?<![\d/.])(\d+(?:\.\d+)?|\.\d+)\s*-?(?:ct\.?\s*t?w|tcw|ctw|cts?|carats?)\b"
+    r"(?!\.?\s*(?:\w+\s+)?gold)", re.IGNORECASE)
 _STRAND_RE = re.compile(r"\b(necklace|strand|choker|lariat)\b", re.IGNORECASE)
 # A watch weighs its movement and crystal too; the case and band are the
 # metal. A 61 g 14K watch read as 61 g of gold (2026-11-30).
@@ -115,6 +139,13 @@ def _grams(text: str) -> float | None:
             g = float(raw)
             if "." not in raw and int(g) in _HALLMARKS:
                 continue                # a purity stamp, not a weight
+            if rx is _GRAMS_RES[0]:
+                before = text[max(0, m.start() - 40):m.start()]
+                code = _CODE_BEFORE_RE.search(before)
+                if (_SIZE_BEFORE_RE.search(before)
+                        or _NEXT_IS_THE_WEIGHT_RE.match(text, m.end())
+                        or (code and not _STAMP_RE.search(code.group(1)))):
+                    continue
             if 0 < g < 5000:
                 return g
     return None
@@ -147,8 +178,11 @@ def assess(title: str | None, description: str | None) -> dict | None:
     """
     title = title or ""
     text = f"{title} {description or ''}"
-    not_solid = bool(_NOT_SOLID_RE.search(text))
-    silver = next((p for rx, p in _SILVER if rx.search(text)), None)
+    not_solid = bool(_NOT_SOLID_RE.search(text) or NOT_GOLD_RE.search(text))
+    says = NOT_SILVER_RE.sub(" ", text)
+    # The title's word is final; a description's only cancels itself.
+    silver = (None if NOT_SILVER_RE.search(title)
+              else next((p for rx, p in _SILVER if rx.search(says)), None))
     karat = None
     if not not_solid:
         m = _KARAT_RE.search(title) or _KARAT_RE.search(text)
@@ -162,10 +196,19 @@ def assess(title: str | None, description: str | None) -> dict | None:
     else:
         return None
     grams = _grams(text)
+    in_title, in_desc = _grams(title), _grams(description or "")
+    if (in_title and in_desc and not _KARAT_RE.search(title)
+            and not any(rx.search(title) for rx, _ in _SILVER)
+            and max(in_title, in_desc) > 1.5 * min(in_title, in_desc)):
+        # The description is of something else: a 10.4 g amber pendant over
+        # the text for a 1.7 g gold ring read as 10.4 g of gold.
+        return None
     metal_grams = None
     share = _metal_share(title, text)
     if grams and share:
-        metal_grams = round(grams * share, 2)
+        stones = GRAMS_PER_CARAT * max((float(c) for c in _CARATS_RE.findall(text)), default=0.0)
+        if stones < grams:
+            metal_grams = round(min(grams * share, grams - stones), 2)
     return {"metal": metal, "purity": purity, "label": label,
             "grams": grams, "metal_grams": metal_grams}
 

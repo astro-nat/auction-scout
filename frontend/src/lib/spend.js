@@ -25,6 +25,6 @@ export function startedText({ pricing = 0, inspecting = 0, thenInspect = false, 
     pricing ? `Pricing ${lots(pricing)}${thenInspect ? ', then inspecting the ones worth it' : ' with sold comps, no AI cost'}.` : '',
     inspecting ? `Inspecting ${lots(inspecting)}${pricing ? ' now' : ''}.` : '',
     cost ? `${thenInspect && pricing ? 'Up to' : 'About'} ${dollars(cost)}.` : '',
-    skipped ? `Skipped ${lots(skipped)} that can't be a gold mine (too big for your mailer or over 10 lb).` : '',
+    skipped ? `Skipped ${lots(skipped)} that can't be a gold mine (size, weight or luxury watch).` : '',
   ].filter(Boolean).join(' ')
 }

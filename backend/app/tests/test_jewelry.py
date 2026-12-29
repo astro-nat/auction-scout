@@ -75,7 +75,7 @@ def test_its_own_kind_can(comp):
 def test_natural_stones_in_silver_keep_silver_comps():
     info = jewelry.assess("Natural 3.33ct Zambian Emerald & White Zircon Ring",
                           ".925 Sterling Silver, accented with synthetic white zircon")
-    assert info == {"metal": "silver", "imitation": False}
+    assert (info["metal"], info["imitation"]) == ("silver", False)
     assert jewelry.comp_fits(info, "Natural Emerald Oval Sterling Silver Ring")
     assert not jewelry.comp_fits(info, "Emerald Ring 14K Gold")
 
@@ -271,3 +271,42 @@ def test_plain_gold_is_not_priced_by_diamonds():
     assert jewelry.comp_fits(plain, "14K Gold Diamond Cut Hoop Earrings", hoops)
     stones = _made_of(models.Lot(title=hoops, description="set with small diamonds"))
     assert not stones["plain"] and jewelry.comp_fits(stones, big, hoops)
+
+
+SQUASH = "Native American Non Sterling Squash Necklace"
+BLOSSOM = "Navajo Turquoise Sterling Silver Squash Blossom Necklace"
+
+
+@pytest.mark.parametrize("title,desc,want,label", [
+    (SQUASH, "", "base", None),
+    (SQUASH, "looks like sterling silver", "base", None),
+    ("Not Sterling Cuff Bracelet", "", "base", None),
+    ("Vintage Bracelet, Not Silver", "", "base", None),
+    ("WWII Era Forget Me Not Sterling Bracelet 14.66g", "", "silver", "Sterling"),
+    ("Sterling Bracelet", "gilded, not solid gold", "silver", "Sterling"),
+    ("Sterling Ring", "it is not marked as silver but tested", "silver", "Sterling"),
+    ("14K Gold Ring", "Not Solid Gold! Simulated", "coated", None)])
+def test_a_denied_metal_is_not_that_metal(title, desc, want, label):
+    from app.services import metal
+    assert m(title, desc) == want
+    mi = metal.assess(title, desc)
+    assert (mi and mi["label"]) == label
+
+
+def test_sterling_cannot_price_costume_with_no_silver():
+    info = jewelry.assess(SQUASH)
+    assert not jewelry.comp_fits(info, BLOSSOM)
+    assert jewelry.comp_fits(info, "Silver Tone Squash Blossom Necklace Costume")
+    assert jewelry.comp_fits(info, "Non Sterling Squash Blossom Necklace")
+    assert "15 of 15" in jewelry.wrong_comps(info, [{"title": BLOSSOM}] * 15)
+
+
+@pytest.mark.parametrize("title,desc,brand", [
+    (SQUASH, "", None),
+    ("Eagle Coin", "24K gold plated and is not solid gold", None),
+    ("WWII Era Forget Me Not Sterling Bracelet", "", "Sterling silver"),
+    ("Sterling Cuff Bracelet", "", "Sterling silver")])
+def test_a_denied_metal_gets_no_bolo_tag(title, desc, brand):
+    from app.services.bolo import BoloMatcher
+    hit = BoloMatcher().match(title, desc)
+    assert (hit and hit["brand"]) == brand

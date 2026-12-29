@@ -358,7 +358,7 @@ export function saveTargetRoi(pct) {
 
 // Which rules make a gold mine (backend services/gold_rules): a partial
 // object - {mailer, weight, max_weight_lb, min_profit, min_profit_usd,
-// two_comps}. Saving re-grades.
+// two_comps, no_luxury_watches}. Saving re-grades.
 export function saveGoldRules(rules) {
   return request('/settings', { method: 'PATCH', body: JSON.stringify({ gold_rules: rules }) })
 }

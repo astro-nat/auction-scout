@@ -1,7 +1,7 @@
 """Which rules make a gold mine, as the user sets them (Filters panel).
 
 The user's call (2026-11-10): "I want to be able to select features that
-makes a gold mine a gold mine". Four rules are switchable, two with an
+makes a gold mine a gold mine". Five rules are switchable, two with an
 amount; everything else the grader checks (red flags, identity, pickup
 radius, vehicles, the audit) stays fixed. All on by default, at the values
 they had before they were switchable. Kept as one JSON setting, so a save is
@@ -27,8 +27,10 @@ DEFAULTS = {
     # At least 2 agreeing comps (a printed retail price, an audit or melt
     # value counts as the second source).
     "two_comps": True,
+    # Rolex, Omega, Cartier and the like never count (services/luxury).
+    "no_luxury_watches": True,
 }
-_SWITCHES = ("mailer", "weight", "min_profit", "two_comps")
+_SWITCHES = ("mailer", "weight", "min_profit", "two_comps", "no_luxury_watches")
 _AMOUNTS = {"max_weight_lb": (0.1, 1000.0), "min_profit_usd": (0.0, 10000.0)}
 
 

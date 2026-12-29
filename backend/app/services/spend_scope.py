@@ -37,18 +37,21 @@ def _worth_pricing():
 
 def _can_be_gold(db: Session, lot_db_ids: list[int]) -> tuple[list[int], int]:
     """The lots worth pricing, in the order given, and how many were left
-    out because they are SURE to fail the mailer or 10 lb rule - a sofa can
+    out because they are SURE to fail the mailer, 10 lb or luxury watch
+    rule - a sofa can
     never be a gold mine, so its comp lookup and AI check buy nothing (the
     user's call, 2026-11-10). Bulk paths only: pricing one lot by hand is a
     deliberate choice and goes through."""
-    from . import mailer
+    from . import gold_rules, luxury, mailer
     if not lot_db_ids:
         return [], 0
     size = mailer.current_size()
+    no_luxury = gold_rules.current()["no_luxury_watches"]
     rows = (db.query(models.Lot.id, models.Lot.title, models.Lot.description,
-                     models.Lot.logistics_ease)
+                     models.Lot.logistics_ease, models.Lot.category)
               .filter(models.Lot.id.in_(lot_db_ids)).all())
     blocked = {r.id for r in rows
-               if mailer.wont_be_gold(r.title, r.description, r.logistics_ease, size)}
+               if mailer.wont_be_gold(r.title, r.description, r.logistics_ease, size)
+               or (no_luxury and luxury.is_luxury_watch(r.title, r.category))}
     keep = [i for i in lot_db_ids if i not in blocked]
     return keep, len(lot_db_ids) - len(keep)

@@ -56,6 +56,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Union
 
+from . import metal
+
 
 # Default file paths, relative to repo root. Callers can override.
 # Multiple files are loaded into one combined matcher so a single
@@ -163,7 +165,8 @@ _BOLO_MATCH_CACHE_PATH = _CACHE_DIR / "bolo_match_cache.json"
 #   v10 (2026-12-29): "sterling" and karat marks alone in a title; 10K GF;
 #      wider Brighton, Penn/Shimano, Citizen, vintage Topps and Pokemon;
 #      patent posters, Goldbacks and "LV.X" cards out.
-_MATCHER_LOGIC_VERSION = "10"
+#   v11 (2026-12-29): "non sterling" and "not solid gold" are not matches.
+_MATCHER_LOGIC_VERSION = "11"
 # Some houses cut the lot title short and repeat it in full on a "Title:"
 # line that opens the description. That line is title, not prose.
 _FULL_TITLE_RE = re.compile(
@@ -4335,7 +4338,10 @@ class BoloMatcher:
                 return cached  # may be None (negative cache) or a dict
 
         # Cold path: run the actual matching and write the result back.
-        result = self._match_uncached(haystack, own_title)
+        # "Non sterling" and "not solid gold" are the metal it ISN'T.
+        said = [metal.NOT_GOLD_RE.sub(" ", metal.NOT_SILVER_RE.sub(" ", t))
+                for t in (haystack, own_title)]
+        result = self._match_uncached(*said)
         if cache is not None and cache_key is not None:
             cache[cache_key] = result
             self._maybe_flush_cache()

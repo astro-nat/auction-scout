@@ -696,7 +696,7 @@ export default function App() {
       const peek = await repriceUnpriced({ ...scope, dryRun: true })
       if (!peek.repricing) {
         notify(peek.skipped_wont_be_gold
-          ? `Nothing to price: the ${peek.skipped_wont_be_gold} unpriced items in view are too big for your mailer or over 10 lb.`
+          ? `Nothing to price: the ${peek.skipped_wont_be_gold} unpriced items in view can't be gold mines under your rules (size, weight or luxury watch).`
           : 'Every item in view already has a value.')
         return
       }
@@ -706,7 +706,7 @@ export default function App() {
         + `Afterwards, "AI check" can add a condition check to the ones worth it. `
         + `Progress shows in the bar at the top.`
         + (peek.skipped_wont_be_gold
-          ? `\n\n${peek.skipped_wont_be_gold} more are left out: too big for your mailer or over 10 lb, so they can't be gold mines.`
+          ? `\n\n${peek.skipped_wont_be_gold} more are left out: they can't be gold mines under your rules (size, weight or luxury watch).`
           : '')
       if (shouldAsk({ lookups: peek.repricing })
           && !await ask(msg, { confirmLabel: 'Price with comps' })) return
@@ -1662,6 +1662,12 @@ export default function App() {
                   <input type="checkbox" checked={goldRules.two_comps}
                          onChange={(ev) => setRule('two_comps', ev.target.checked)} />
                   Backed by 2+ agreeing comps
+                </label>
+                <label style={panelRow}
+                       title="Rolex, Omega, Cartier and similar are never gold mines, however low the bid is so far, and bulk pricing skips them. Boxes, links and manuals still count.">
+                  <input type="checkbox" checked={goldRules.no_luxury_watches ?? true}
+                         onChange={(ev) => setRule('no_luxury_watches', ev.target.checked)} />
+                  No luxury watches
                 </label>
                 <span style={panelRow}>
                   <button style={{ fontSize: 12, padding: '3px 9px' }} onClick={handleSaveGoldRules}

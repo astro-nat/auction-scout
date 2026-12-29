@@ -22,7 +22,7 @@ describe('startedText', () => {
   })
   it('names no price for comps alone, and says what was left out', () => {
     expect(startedText({ pricing: 1, skipped: 2 })).toBe(
-      "Pricing 1 lot with sold comps, no AI cost. Skipped 2 lots that can't be a gold mine (too big for your mailer or over 10 lb).")
+      "Pricing 1 lot with sold comps, no AI cost. Skipped 2 lots that can't be a gold mine (size, weight or luxury watch).")
   })
   it('never shows a tiny cost as free', () => expect(dollars(0.005)).toBe('under $0.01'))
 })

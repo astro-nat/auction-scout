@@ -43,7 +43,7 @@ from .. import models, config
 from ..services import financials, gemini, hibid, jobs, price_log, pricing
 from ..services import funko, shipping
 from ..services import twins
-from ..services import jewelry, metal
+from ..services import jewelry, luxury, metal
 from ..services import weight
 from ..services import mailer
 from ..services import gold_rules
@@ -1092,6 +1092,11 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
                      else jewelry.LABELS.get(made_of["metal"]) if made_of else None)
     e.metal_grams = mi["grams"] if mi else None
     melt = metal.melt_value(mi)
+    # The AI confirmed the price on the strength of metal that isn't there
+    # (a ring size read as grams): its word goes with it, and it looks again.
+    if (getattr(e, "gold_check", None) == "confirmed" and getattr(e, "melt_value", None)
+            and (melt or 0) < 0.6 * float(e.melt_value)):
+        e.gold_check = e.gold_check_note = None
     e.melt_value = melt
     floor = round(melt * MELT_FLOOR_SHARE, 2) if melt else 0.0
     comps_value = float(e.est_resale) if e.est_resale else 0.0
@@ -1180,7 +1185,8 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
         # with no comp of the right kind it is one guess replacing another.
         wrong = (None if (from_title or melt_backed
                           or "est_resale" in set(e.user_overrides or []))
-                 else jewelry.wrong_comps(made_of, e.comps)
+                 else jewelry.wrong_comps(made_of, e.comps, lot.title, e.comp_count,
+                                          float(e.est_resale) if e.est_resale else None)
                  or (pricing.wrong_stones(lot.title, e.comps, e.comp_count)
                      if made_of else None)
                  # The auditor saw the weight and the photos, and moved the
@@ -1224,13 +1230,16 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
         mailer_size = mailer.current_size()
         too_big = rules["mailer"] and not mailer.fits(
             lot.title, lot.description, lot.logistics_ease, e.weight_lb, mailer_size)
-        e.roi_status = ("PASS" if (red_flag or lot.unreachable_pickup
+        # Its low bid is only early: see services/luxury.
+        luxury_watch = (rules["no_luxury_watches"]
+                        and luxury.is_luxury_watch(lot.title, lot.category))
+        e.roi_status = ("PASS" if (red_flag or lot.unreachable_pickup or luxury_watch
                                    or too_big or too_heavy
                                    or titled_vehicle or not_genuine
                                    or identity_uncertain or wrong
                                    or thin_evidence or demoted or small_win)
                         else lead.status)
-        if demoted or wrong:
+        if demoted or wrong or luxury_watch:
             # The auditor rejected this number and offered no replacement.
             # A ceiling, a profit and an ROI computed from it are guidance
             # derived from a rejected number - a LeBron rookie showed a
@@ -1248,6 +1257,8 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
             e.roi_reason = "pickup-only and outside your radius"
         elif titled_vehicle:
             e.roi_reason = "titled vehicle — excluded by your settings"
+        elif luxury_watch:
+            e.roi_reason = "luxury watch - kept out by your gold mine rules"
         elif too_big:
             e.roi_reason = f"won't fit your {mailer.size_label(mailer_size)} mailer"
         elif too_heavy:
