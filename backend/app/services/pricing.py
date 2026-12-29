@@ -652,6 +652,23 @@ def _stone_match(query: str, comp_title: str) -> bool:
     return bool(want & _stones(comp_title))
 
 
+def wrong_stones(title: str, comps: list | None, comp_count: int | None = None) -> str | None:
+    """Why the saved comps can't price this stone, or None. For lots priced
+    before the check read the lot's title: a silver emerald ring sat at $157
+    on a lab diamond, a smoky quartz, a sapphire and a moissanite. When more
+    comps were found than are saved, the ones not saved may be right, so
+    only a set with no match at all counts."""
+    titles = [c.get("title") for c in (comps or []) if c.get("title")]
+    if not titles or not _stones(title):
+        return None
+    bad = sum(1 for t in titles if not _stone_match(title, t))
+    all_seen = (comp_count or 0) <= len(titles)
+    if bad < len(titles) and not (all_seen and bad * 2 > len(titles)):
+        return None
+    return (f"priced from sales of other stones ({bad} of {len(titles)} don't say "
+            f"{' or '.join(sorted(_stones(title)))})")
+
+
 # What a piece depicts, or the rare way it was made, is what collectors pay
 # for: a bird necklace is not priced by a bead necklace. If the lot names any
 # of these, a comp must share at least one - and the figure outranks the

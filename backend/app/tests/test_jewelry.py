@@ -163,3 +163,42 @@ def test_costume_can_still_be_a_gold_mine_on_costume_sales():
 def test_your_own_value_stands():
     e = _graded("sold (SoldComps)", user_overrides=["est_resale"])
     assert "priced from" not in (e.roi_reason or "") and e.max_bid is not None
+
+
+EMERALD = "Natural 3.33ct Zambian Emerald & White Zircon Ring"
+OTHER_STONES = [(2400, "14k WG Cushion Cut LabGrown Diamond 3.33ct Ring"),
+                (264, "Yellow Gold 3.33ct Pear-Shape Smoky Quartz Halo Ring"),
+                (51, "3.33ct Cushion Natural Green Sapphire"),
+                (39, "3.33ct Blue White Moissanite Solitaire Ring")]
+
+
+def _comps(pairs):
+    return [{"title": t, "price": p, "kind": "sold"} for p, t in pairs]
+
+
+def test_saved_comps_of_other_stones_are_caught():
+    why = pricing.wrong_stones(EMERALD, _comps(OTHER_STONES), 4)
+    assert why == "priced from sales of other stones (4 of 4 don't say emerald)"
+    assert pricing.wrong_stones("Sterling Ring", _comps(OTHER_STONES), 4) is None
+    assert pricing.wrong_stones(EMERALD, None, 0) is None
+
+
+def test_unsaved_comps_get_the_benefit_of_the_doubt():
+    mixed = _comps(OTHER_STONES + [(60, "Emerald Sterling Ring")])
+    assert pricing.wrong_stones(EMERALD, mixed, 5)
+    assert pricing.wrong_stones(EMERALD, mixed, 40) is None
+    assert pricing.wrong_stones(EMERALD, _comps(OTHER_STONES), 40)
+
+
+@pytest.mark.parametrize("title,gated", [(EMERALD, True), ("Emerald Green Glass Lamp", False)])
+def test_grading_checks_the_stone_on_jewelry_only(title, gated):
+    from app import models
+    from app.workers.enrich import _apply_roi
+    lot = models.Lot(title=title, description="", category="", current_bid=11, next_bid=12,
+                     logistics_ease="EASY", source="Pickup")
+    e = models.Enrichment(est_resale=157.5, comp_count=4, price_source="sold (SoldComps)",
+                          comps=_comps(OTHER_STONES[1:] * 2), user_overrides=[])
+    _apply_roi(lot, e)
+    assert ("other stones" in (e.roi_reason or "")) is gated
+    if gated:
+        assert e.roi_status == "PASS" and e.max_bid is None

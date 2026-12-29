@@ -1113,7 +1113,9 @@ def _apply_roi(lot: models.Lot, e: models.Enrichment) -> None:
         # with no comp of the right kind it is one guess replacing another.
         wrong = (None if (from_title or melt_backed
                           or "est_resale" in set(e.user_overrides or []))
-                 else jewelry.wrong_comps(made_of, e.comps))
+                 else jewelry.wrong_comps(made_of, e.comps)
+                 or (pricing.wrong_stones(lot.title, e.comps, e.comp_count)
+                     if made_of else None))
         e.profit = lead.profit
         # An audit demotion stands until the VALUE changes (which clears
         # gold_check) — recomputing ROI on a new bid or a reprice must not
